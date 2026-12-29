@@ -40,8 +40,27 @@
 - 模型变更：无
 - 修复：1) SessionVersion 写死空串导致轮换后 503，改为读取当前 SessionVersion 并补轮换测试；2) 缓存 Cookie 跨服务器误用（_loadFnosPrefill 加 server 匹配校验，切服务器重置预填，gateway_auth_required 时自动降级提示输密码）；3) 防抢占确定性内部 key（非 GatewayOnly 同名文件轮换盐哈希+SessionVersion+清 2FA 并检查 atomicJSON 错误，补夺回测试）；4) 移除 build 内 _mode 赋值副作用。未改项：X-Trim-Username 采用回退显示名而非 404（同步 plan 文案）；mkdir 控制符修复保持同批（修复 Linux CI 阻塞）；Standards 其余 Duplicated/MiddleMan 属判断项，保留最小 diff。相关交付：FPK 2.1.3 与 Windows 客户端随修复 commit 重新构建
 
+## [2026-12-29 14:47] 决策 #8 — fpk-app-tgz-fix / —
+- 阶段：前置检查 + 模式选择
+- 事件：用户报「按流程」「glm-5.3 思考，hy4.1 flash 实施」，FPK 2.1.3 安装报「解压 app.tgz 失败」。仓库路径 D:\WorkBuddy\2026-12-24-09-18-53\open-remote，工作树仅既有未跟踪 open-remote.exe；dev-log 已有，遗留待办 2 条均「下次再说」，与本次无关。已按 fn-fpk 核对 FPK 结构规范。
+- 诊断根因：FPK 2.1.3 内嵌的 `app.tgz` 实为未 gzip 压缩的纯 tar（文件头 `.DS_Store`），而飞牛按 gzip 解压 `.tgz`；对比 2.1.2 备份的 `app.tgz` 是正常 gzip（头 `1f 8b`）。manifest.checksum = md5(app.tgz) 已核对一致，说明内容本身完整，仅压缩方式错误。
+- 分工：思考 glm-5.3（glm-planner）；用户点名「免费那个 hy4-flash」，环境中唯一免费档实施子代理为 hy3-implementer（Hy3 免费轻量版），映射确认。
+
+## [2026-12-29 14:52] 决策 #9 — fpk-app-tgz-fix / —
+- 阶段：规划 + 门禁
+- 事件：glm-planner 产出 .scratch/fpk-app-tgz-fix/brainstorm.md 与 plan.md，推荐方案 B（repack + 自检脚本 scripts/package-nas-fpk.py，输入损坏 FPK 内已完好的纯 tar 直接 gzip 重压，不动业务字节）；门禁用户确认：版本号升 2.1.4、损坏 .fpk 备份为 .broken 后修复版占回原名并同步刷新同名 .zip、实施委派 hy3-implementer
+- 模型变更：无
+
 ## [2026-12-29 14:33] 决策 #7 — fnos-account-sso / —
 - 阶段：评审
 - 事件：收尾完成：FPK 2.1.3（含 20d9ab8）与 Windows 客户端（commit 20d9ab8 构建成功并覆盖目录与 zip）均已交付
 - 模型变更：无
 - 执行模式：标准模式；换路次数：0（评审修复 1 轮即通过）；Go 全量测试、flutter analyze、widget/SDK 测试、Web release 构建全过；遗留待办 2 条均为下次再说
+
+## [2026-12-29 15:10] 决策 #10 — fpk-app-tgz-fix / —
+- 阶段：实施 + 收尾
+- 根因：2.1.3 FPK 外层合法 gzip tar（20 成员），内层 `app.tgz` 却为未压缩纯 tar（头 `2e44535f53746f7265`），飞牛按 gzip 解 `.tgz` 报「解压 app.tgz 失败」；内层 20 成员完好，仅压缩方式与 manifest.checksum 联动需修正
+- 方案：新增 `scripts/package-nas-fpk.py`（仅 stdlib，repack 模式 + `--version`/`--changelog` + 5 条自检，任一失败非零退出且不产出 output）；以损坏 FPK 内已验证完好的纯 tar 直接 `gzip(mtime=0, level=6)` 重压，先 gzip 后算 md5 写回 manifest.checksum，其余 18 个外层成员连同 TarInfo 原样复制；版本升 2.1.4 并追加 changelog
+- 自检 #5 修正与源目录过期发现：原计划将修复版内层 amd64/arm64 与交付源目录 `OpenRemote-NAS-Server\bin\` 对比，实施前检查发现源目录是过期的 2.1.2 二进制（amd64 16986274 B md5=8c17057bda24c581eb701c1826ebaf5c、arm64 md5=9e9fcf6f861dd5544a0e7e873d5af3e7），与含 20d9ab8 修复的内层（amd64 17031330 B md5=a230018842748efb9ba27c42c432611b、arm64 md5=97b2fb5ca7d50e461cdce3796549fa06）不符，若按旧方案或从源目录重打会导致 SSO 修复回退；主 Agent 拍板改为与输入损坏 FPK（备份后的 `.broken`）内层逐字节一致且 amd64 为 17031330 B，并在 T2 后用修复版内层二进制覆盖刷新源目录两文件（旧 2.1.2 二进制仍可在 `.broken` 与 `OpenRemote-NAS-Server-2.1.2-备份.fpk` 找回，可逆）
+- 验证结果：脚本干跑自检 5/5 全绿，负例（内层 amd64 截断）自检 #5 拦截、退出码 1 且无 output；T2 独立只读复核全过——修复版 14958859 B，外层 r:gz 20 成员、内层 app.tgz 头 `1f 8b` 且 r:gz 20 成员，manifest.version=2.1.4、manifest.checksum=b25f0076790aaa67c7b1d6dc97411d8b == md5(app.tgz)，内层 amd64/arm64 与 `.broken` 逐字节一致，除 app.tgz/manifest 外其余外层成员与 `.broken` 及 2.1.2 基线逐字节一致，`.zip` 与 `.fpk` 逐字节相同，源目录两二进制 md5 与内层一致
+- 交付路径：`D:\WorkBuddy\2026-12-24-09-18-53\OpenRemote-NAS-Server.fpk`（2.1.4，14958859 B）、`OpenRemote-NAS-Server.zip`（同字节）、`OpenRemote-NAS-Server.fpk.broken`（损坏原件备份，14560261 B）；最终验收待用户在飞牛 NAS 实际安装成功并可用飞牛账号登录
