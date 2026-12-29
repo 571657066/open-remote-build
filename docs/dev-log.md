@@ -96,3 +96,19 @@
 - 事件：源码 fast-forward 推送到构建仓库 571657066/open-remote-build master（99d761d..5ca919a），触发 Windows 出包 workflow_dispatch（run 52492021943 success），下载 OpenRemote-Windows-x64 产物
 - 模型变更：无
 - 交付：`D:\WorkBuddy\2026-12-24-09-18-53\OpenRemote-Tailscale-Win64.zip`（48415245 B，75 条目，含新编译 data/app.so 与既有 install-lock-service.bat、锁屏远控说明 txt）。本机旧 `OpenRemote-Tailscale-Win64\` 目录的 exe/dll 被运行中客户端占用无法就地覆盖，保留不动（未结束用户进程）；用户需先退出客户端再用新 zip 覆盖目录。下载脚本 `.scratch/fnos-login-server-field/fetch_win_build.py` 遇 GitHub artifact 302→Azure 401（urllib 跟随重定向泄露 Authorization），已改用 curl 下载成功
+
+## [2026-12-29 18:35] 决策 #16 — status-stats-logs / —
+- 阶段：前置检查 + 分工补全 + 规划 + 门禁
+- 事件：用户「按既定流程」报三项缺陷：1) 实际 2 个连接却显示 4；2) 多次连接后连接记录未生成/未显示；3) 删除页面大量冗余说明文字（含登录区域下方）。分工点名「glm-5.4 思考、hy4.1 flash 实施」，并要求先确认免费档 hy3-implementer 是否可用，否则寻找免费替代、仍无则停止
+- 分工补全：环境原有 7 个子代理无 glm-5.4（GLM 系最高 glm-5.3），按 daily-dev「缺失补全流程」新建 `glm-5.4-planner`（model: glm-5.4，写入 ~/.workbuddy/agents 与 ~/.codebuddy/agents），登记 model_subagent_map.json、stage-0-modes.md、model-subagent-map.md 与 test_subagent_router.py，复核 resolve 成功且 16 项路由测试全绿；思考=glm-5.4-planner，实施=hy3-implementer（Hy3 免费档，已确认可用；Hy4.1 flash 当前亦限时免费）
+- 根因（glm-5.4-planner 产出 .scratch/status-stats-logs/brainstorm.md 与 plan.md）：问题1=`onlineDevicesLocked()`(admin.go:173-182) 去重漏剥 `#terminal` 后缀，每台桌面设备数两次（2×2=4，信令 2×4=8 自洽）；问题2=写读同一 events.jsonl 无缺陷，记录仅在服务器信令配对成功后写(server.go:815)，局域网直连/协商失败不留痕，空态文案造成落差；问题3=状态页 server_status_html.go 与 Flutter login.dart 冗余说明
+- 门禁拍板：问题2「诊断+如实说明」（加端到端回归测试、禁缓存头、改写空态文案，不做局域网直连上报新功能）；删文案「尽量多删」（状态页 S1–S8/S10–S12 删、S9 改写；登录表单 L1–L4 删，保留标题/表头/按钮/安全与后果提示）；Flutter 一并改并重出 Windows 包与 FPK
+- 模型变更：补齐 glm-5.4-planner 子代理（用户点名 + 授权新建）
+
+## [2026-12-29 19:15] 决策 #17 — status-stats-logs / —
+- 阶段：实施 + 评审 + 交付
+- 事件：hy3-implementer 按 T1–T5 施工，单提交 `08e6f73`。T1 新增 `deviceBaseKey`（presence.go）剥 #host/#files/#display/#terminal 四后缀，`onlineDevicesLocked` 改用之并加 `online_devices_test.go`；T2 新增 `session_record_e2e_test.go` 走真实配对流程断言 start/end 两条；T3 statusOverview/statusRecords 加 `Cache-Control: no-store`；T4 删状态页 S1–S8/S10–S12、S9 空态改为如实说明「仅记录经服务器信令配对的远控；局域网直连与协商失败的连接不产生记录」，同步页面断言；T5 删登录表单 L1–L4 与死代码 serverHint/_fnosUserLabel
+- 评审：双轴通过，无硬违规、无 Spec 缺失/蔓延；Standards 1 条判断项（deviceBaseKey 注释提及的 registerPresence counterparts 列表未含 displayKeySuffix，不影响正确性，按「不做额外改动」不调整）
+- QA：`go test ./internal/signal/...`（GOTOOLCHAIN=local）全绿；`flutter analyze` No issues found!；`flutter test test/fnos_login_form_test.dart` 16/16；状态页 HTML/JS 无悬空 id 引用
+- 交付：源码推送构建仓库 571657066/open-remote-build master（c1fd9a7..08e6f73），Windows 出包 run 52506525337 success，重打 `OpenRemote-Tailscale-Win64.zip`（48414066 B，75 条目，新 data/app.so md5 cecafd35…）；按官方 Dockerfile 参数（CGO_ENABLED=0 -trimpath -ldflags='-s -w'）重编 linux amd64(17031330 B)/arm64(15663266 B)，替换内层二进制重打 `OpenRemote-NAS-Server.fpk` 升 2.1.5（14958807 B，checksum=md5(app.tgz) 闭环，外层/内层各 20 成员），同步 `OpenRemote-NAS-Server.zip` 与源目录两二进制；2.1.4 备份为 `OpenRemote-NAS-Server-2.1.4-备份.fpk`
+- 执行模式：标准模式；换路次数：0；遗留待办不变（3 条均「下次再说」）
