@@ -89,8 +89,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('立即登录'));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField).at(0), 'alice@example.com');
-    await tester.enterText(find.byType(TextField).at(1), 'right');
+    await tester.enterText(find.byType(TextField).at(1), 'alice@example.com');
+    await tester.enterText(find.byType(TextField).at(2), 'right');
     await tester.pump();
     await tester.tap(find.descendant(of: find.byType(LoginForm), matching: find.text('登录')));
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));

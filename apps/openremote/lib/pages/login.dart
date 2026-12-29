@@ -118,6 +118,10 @@ class _LoginFormState extends State<LoginForm> {
   final _fnosUser = TextEditingController();
   final _fnosPass = TextEditingController();
   final _fnosOtp = TextEditingController();
+  late final _serverAddress = TextEditingController();
+  bool _checking = false;
+  String? _checkResult;
+  bool _checkOk = false;
   bool _fnosPrefilled = false;
   bool _fnosLoggedIn = false;
   String _fnosLoggedUser = '';
@@ -135,7 +139,9 @@ class _LoginFormState extends State<LoginForm> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     final server = AppScope.of(context).server;
-    if (_server != null && _server != server) {
+    final firstSync = _server == null;
+    final serverChanged = _server != null && _server != server;
+    if (serverChanged) {
       _error = null;
       _notice = null;
       _emailCode.clear();
@@ -147,6 +153,7 @@ class _LoginFormState extends State<LoginForm> {
       _cooldowns.clear();
     }
     _server = server;
+    if (firstSync || serverChanged) _serverAddress.text = server;
     if (widget.accountEmail == null &&
         isFnosGatewayServerAddress(server) &&
         !_fnosPrefilled) {
@@ -186,7 +193,16 @@ class _LoginFormState extends State<LoginForm> {
   void dispose() {
     _cooldownTimer?.cancel();
     _emailCodeFocus.dispose();
-    for (final c in [_email, _emailCode, _password, _confirm, _fnosUser, _fnosPass, _fnosOtp]) {
+    for (final c in [
+      _email,
+      _emailCode,
+      _password,
+      _confirm,
+      _fnosUser,
+      _fnosPass,
+      _fnosOtp,
+      _serverAddress,
+    ]) {
       c.dispose();
     }
     super.dispose();
@@ -228,17 +244,114 @@ class _LoginFormState extends State<LoginForm> {
     _showServerRecovery = serverRecovery;
   });
 
+  /// Applies the edited server address before any login request. Empty input
+  /// is rejected before setServer (which would sign out and clear the server).
+  Future<bool> _applyServerAddress() async {
+    final s = S.of(context);
+    final g = AppScope.of(context);
+    final addr = _serverAddress.text.trim();
+    // Demo mode has no configured server by design and signs in locally.
+    if (addr.isEmpty && !AppState.demoMode) {
+      _showError('请先填写服务器地址');
+      return false;
+    }
+    if (addr == g.server) return true;
+    try {
+      await g.setServer(addr);
+    } on ORClientFailure catch (e) {
+      if (mounted) _showError(describeFailure(s, e));
+      return false;
+    }
+    return mounted;
+  }
+
+  Future<void> _check() async {
+    final addr = _serverAddress.text.trim();
+    if (_checking || addr.isEmpty) return;
+    final s = S.of(context);
+    final g = AppScope.of(context);
+    setState(() {
+      _checking = true;
+      _checkResult = null;
+      _checkOk = false;
+    });
+    String message;
+    var reachable = false;
+    try {
+      await g.client.checkServer(addr);
+      message = s.serverReachable;
+      reachable = true;
+    } on ORClientFailure catch (error) {
+      message = error.code == 'gateway_auth_required'
+          ? '可直接在下方用飞牛账号密码登录'
+          : describeFailure(s, error);
+    }
+    if (!mounted) return;
+    setState(() {
+      _checking = false;
+      if (_serverAddress.text.trim() == addr) {
+        _checkOk = reachable;
+        _checkResult = message;
+      }
+    });
+  }
+
+  Widget _serverAddressField(BuildContext context, AppState g) {
+    final s = S.of(context);
+    final c = context.or.colors;
+    final t = context.or.text;
+    if (g.serverLocked) return const SizedBox.shrink();
+    final addr = _serverAddress.text.trim();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ORUnderlineField(
+          key: const ValueKey('server-address'),
+          placeholder: s.serverAddress,
+          controller: _serverAddress,
+          onChanged: (_) => setState(() {
+            _error = null;
+            _checkResult = null;
+            _checkOk = false;
+          }),
+          textInputAction: TextInputAction.next,
+          trailing: Padding(
+            padding: const EdgeInsets.only(left: ORSpace.xs),
+            child: ORButton(
+              label: _checking ? s.checkingServer : s.checkServer,
+              variant: ORButtonVariant.ghost,
+              size: ORButtonSize.small,
+              onPressed: _checking || addr.isEmpty ? null : _check,
+            ),
+          ),
+        ),
+        if (_checkResult != null) ...[
+          const SizedBox(height: ORSpace.xs),
+          Semantics(
+            liveRegion: true,
+            child: Text(
+              _checkResult!,
+              style: t.caption.copyWith(color: _checkOk ? c.online : c.danger),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
   Future<void> _requestCode() async {
     if (_cooldown > 0 || _busy) return;
     final s = S.of(context);
     final g = AppScope.of(context);
+    if (widget.accountEmail == null && !await _applyServerAddress()) return;
+    if (!mounted) return;
     final mode = _mode;
     if (!g.connected && (_resetting || !AppState.demoMode)) {
       _showError(s.serverNotSet, serverRecovery: true);
       return;
     }
     final email = _address;
-    final server = g.server;
+    final addr = g.server;
     if (!isValidEmail(email)) {
       _showError(s.invalidEmail);
       return;
@@ -248,7 +361,7 @@ class _LoginFormState extends State<LoginForm> {
       context,
       builder: (_) => _CaptchaDialog(email: email, forReset: mode == _LoginMode.reset),
     );
-    if (!mounted || g.server != server || cooldown == null || cooldown <= 0) return;
+    if (!mounted || g.server != addr || cooldown == null || cooldown <= 0) return;
     _startCooldown(mode, email, cooldown);
     if (_mode != mode || _address != email) return;
     setState(() {
@@ -261,6 +374,9 @@ class _LoginFormState extends State<LoginForm> {
   Future<void> _submit() async {
     if (!_ready) return;
     final s = S.of(context);
+    final g = AppScope.of(context);
+    if (widget.accountEmail == null && !await _applyServerAddress()) return;
+    if (!mounted) return;
     if (!isValidEmail(_email.text)) {
       _showError(s.invalidEmail);
       return;
@@ -273,9 +389,9 @@ class _LoginFormState extends State<LoginForm> {
       _showError(s.passwordMismatch);
       return;
     }
-    final g = AppScope.of(context);
+    final addr = g.server;
+    if (isFnosGatewayServerAddress(addr)) return;
     final resetting = _resetting;
-    final server = g.server;
     setState(() {
       _busy = true;
       _error = null;
@@ -303,7 +419,7 @@ class _LoginFormState extends State<LoginForm> {
             code: _register ? _emailCode.text : null,
           );
         } on TwoFactorChallenge catch (challenge) {
-          if (!mounted || g.server != server) return;
+          if (!mounted || g.server != addr) return;
           setState(() => _busy = false);
           // The password was right; the account also needs its second factor.
           final result = await showOUDialog<Object>(
@@ -319,7 +435,7 @@ class _LoginFormState extends State<LoginForm> {
         if (mounted) widget.onSignedIn!();
       }
     } on ORClientFailure catch (e) {
-      if (mounted && g.server == server) {
+      if (mounted && g.server == addr) {
         _showError(
           resetting ? _describeResetFailure(s, e) : describeFailure(s, e),
           serverRecovery:
@@ -344,10 +460,13 @@ class _LoginFormState extends State<LoginForm> {
     if (_busy) return;
     final s = S.of(context);
     final g = AppScope.of(context);
-    final server = g.server;
+    final activeServer = g.server;
+    if (!await _applyServerAddress()) return;
+    final addr = g.server;
+    if (!isFnosGatewayServerAddress(addr)) return;
     final user = _fnosUser.text.trim();
     final pass = _fnosPass.text;
-    final useExistingCookie = _fnosLoggedIn && pass.isEmpty;
+    final useExistingCookie = _fnosLoggedIn && pass.isEmpty && addr == activeServer;
     if (!useExistingCookie && (user.isEmpty || pass.isEmpty)) {
       setState(() => _error = '请输入飞牛账号和密码');
       return;
@@ -366,12 +485,12 @@ class _LoginFormState extends State<LoginForm> {
     try {
       if (!useExistingCookie) {
         final r = await loginFnosGateway(
-          server: server,
+          server: addr,
           username: user,
           password: pass,
           otp: _fnosOtp.text.trim(),
         );
-        if (!mounted || g.server != server) return;
+        if (!mounted || g.server != addr) return;
         if (!r.ok) {
           setState(() {
             _busy = false;
@@ -384,12 +503,12 @@ class _LoginFormState extends State<LoginForm> {
         }
       }
       await g.signInFnos();
-      if (!mounted || g.server != server) return;
+      if (!mounted || g.server != addr) return;
       _fnosPass.clear();
       _fnosOtp.clear();
       widget.onSignedIn!();
     } on ORClientFailure catch (e) {
-      if (mounted && g.server == server) {
+      if (mounted && g.server == addr) {
         setState(() {
           if (e.code == 'gateway_auth_required' || e.code == ORClientFailure.expired) {
             _fnosLoggedIn = false;
@@ -401,7 +520,7 @@ class _LoginFormState extends State<LoginForm> {
         });
       }
     } catch (e) {
-      if (mounted && g.server == server) {
+      if (mounted && g.server == addr) {
         setState(() => _error = '登录失败：$e');
       }
     } finally {
@@ -422,11 +541,7 @@ class _LoginFormState extends State<LoginForm> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(
-          '使用飞牛 NAS 账号直接登录，无需注册',
-          style: t.label.copyWith(color: c.textSecondary),
-        ),
-        const SizedBox(height: ORSpace.md),
+        _serverAddressField(context, g),
         ORUnderlineField(
           key: const ValueKey('fnos-username'),
           placeholder: '飞牛账号',
@@ -512,6 +627,7 @@ class _LoginFormState extends State<LoginForm> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (widget.accountEmail == null) _serverAddressField(context, g),
         if (_resetting && widget.accountEmail == null) ...[
           Text(s.passwordResetTitle, style: t.title),
           const SizedBox(height: ORSpace.sm),
@@ -964,57 +1080,6 @@ class _BigButton extends StatelessWidget {
                   color: enabled ? c.onAccent : c.textTertiary,
                 ),
               ),
-      ),
-    );
-  }
-}
-
-/// "服务器 relay.example.com 更改" line; tapping opens the address editor.
-class ServerLine extends StatelessWidget {
-  const ServerLine({super.key, this.center = true});
-  final bool center;
-
-  @override
-  Widget build(BuildContext context) {
-    final s = S.of(context);
-    final c = context.or.colors;
-    final t = context.or.text;
-    final g = AppScope.of(context);
-    // Served by the signal server itself: the address is the page's origin.
-    if (g.serverLocked) return const SizedBox.shrink();
-    return ORPressable(
-      onTap: () => editServer(context),
-      semanticLabel: s.serverAddress,
-      builder: (context, st) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: ORSpace.sm),
-        child: Row(
-          mainAxisSize: center ? MainAxisSize.min : MainAxisSize.max,
-          children: [
-            Icon(AppIcons.dns, size: 15, color: c.textTertiary),
-            const SizedBox(width: 6),
-            Flexible(
-              child: Text(
-                '${s.server}  ${serverLabel(s, g)}',
-                overflow: TextOverflow.ellipsis,
-                style: t.label.copyWith(color: c.textTertiary),
-              ),
-            ),
-            if (isPlainServer(g.server)) ...[
-              const SizedBox(width: ORSpace.sm),
-              Text(
-                s.serverPlainTag,
-                style: t.caption.copyWith(color: c.warning),
-              ),
-            ],
-            const SizedBox(width: ORSpace.sm),
-            Text(
-              g.connected || AppState.demoMode ? s.changeServer : s.configureServer,
-              style: t.label.copyWith(
-                color: st.hovered ? c.accent : c.accent.withValues(alpha: 0.9),
-              ),
-            ),
-          ],
-        ),
       ),
     );
   }
@@ -1525,8 +1590,6 @@ class LoginPage extends StatelessWidget {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              const ServerLine(center: false),
-                              const SizedBox(height: ORSpace.sm),
                               LoginForm(onSignedIn: done),
                             ],
                           ),
@@ -1569,7 +1632,6 @@ class _LoginDialogState extends State<LoginDialog> {
   @override
   Widget build(BuildContext context) {
     final s = S.of(context);
-    final c = context.or.colors;
     final t = context.or.text;
     final g = AppScope.of(context);
     final gatewayMode = isFnosGatewayServerAddress(g.server);
@@ -1647,16 +1709,6 @@ class _LoginDialogState extends State<LoginDialog> {
                   padding: const EdgeInsets.fromLTRB(44, 52, 44, ORSpace.xl),
                   child: AnimatedSwitcher(duration: ORMotion.normal, child: body),
                 ),
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: ORSpace.xl,
-                  vertical: ORSpace.xs,
-                ),
-                decoration: BoxDecoration(
-                  border: Border(top: BorderSide(color: c.divider)),
-                ),
-                child: const ServerLine(center: false),
               ),
             ],
           ),

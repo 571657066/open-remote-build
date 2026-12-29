@@ -71,11 +71,11 @@ void main() {
 
     await tester.pumpWidget(OpenRemoteApp(client: client));
     await tester.pumpAndSettle();
+    final state = AppScope.of(tester.element(find.byType(Navigator).first));
     expect(find.byIcon(Icons.bolt_rounded), findsNothing);
-    await _openLogin(tester);
-
-    final state = AppScope.of(tester.element(find.byType(LoginForm)));
-    await tester.tap(find.text('更改'));
+    await tester.tap(find.text('我的'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('服务器'));
     await tester.pumpAndSettle();
     expect(find.byType(ORDialog), findsNothing);
     final page = find.ancestor(
@@ -114,6 +114,8 @@ void main() {
     await tester.tap(find.text('保存'));
     await tester.pumpAndSettle();
     expect(find.widgetWithText(ORTopBar, '服务器地址'), findsNothing);
+    await tester.tap(find.text('点击登录'));
+    await tester.pumpAndSettle();
     expect(find.byType(LoginForm), findsOneWidget);
     expect(state.server, newServer);
     expect((await SharedPreferences.getInstance()).getString('connection.server'), newServer);
@@ -133,8 +135,8 @@ void main() {
     await _openLogin(tester);
     final form = find.byType(LoginForm);
     final fields = find.descendant(of: form, matching: find.byType(TextField));
-    await tester.enterText(fields.at(0), 'alice@example.com');
-    await tester.enterText(fields.at(1), 'test-password');
+    await tester.enterText(fields.at(1), 'alice@example.com');
+    await tester.enterText(fields.at(2), 'test-password');
     await tester.pump();
     await tester.tap(find.descendant(of: form, matching: find.text('登录')));
     await _settleRequest(tester);
@@ -241,11 +243,11 @@ void main() {
         of: form,
         matching: find.byType(TextField),
       );
-      await tester.enterText(fields.first, email);
+      await tester.enterText(fields.at(1), email);
       await tester.tap(find.text('忘记密码'));
       await tester.pumpAndSettle();
       expect(find.text('找回密码'), findsOneWidget);
-      expect(tester.widget<TextField>(fields.first).controller?.text, email);
+      expect(tester.widget<TextField>(fields.at(1)).controller?.text, email);
       await tester.tap(find.text('获取验证码'));
       await _settleRequest(tester);
       final captcha = find.descendant(
@@ -260,9 +262,9 @@ void main() {
       expect(find.textContaining('如果 $email 已注册'), findsOneWidget);
 
       final submit = find.text('重置密码');
-      await tester.enterText(fields.at(1), '123456');
-      await tester.enterText(fields.at(2), newPassword);
-      await tester.enterText(fields.at(3), 'not-matching');
+      await tester.enterText(fields.at(2), '123456');
+      await tester.enterText(fields.at(3), newPassword);
+      await tester.enterText(fields.at(4), 'not-matching');
       await tester.pump();
       await tester.ensureVisible(submit);
       await tester.pumpAndSettle();
@@ -270,14 +272,14 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('两次输入的密码不一致'), findsOneWidget);
       expect(resets, 0);
-      await tester.enterText(fields.at(3), newPassword);
+      await tester.enterText(fields.at(4), newPassword);
       await tester.pump();
       await tester.ensureVisible(submit);
       await tester.pumpAndSettle();
       await tester.tap(submit);
       await _settleRequest(tester);
       expect(find.text('邮箱验证码错误或已过期'), findsOneWidget);
-      await tester.enterText(fields.at(1), '654321');
+      await tester.enterText(fields.at(2), '654321');
       await tester.pump();
       await tester.ensureVisible(submit);
       await tester.pumpAndSettle();
@@ -286,9 +288,9 @@ void main() {
       expect(resets, 2);
       expect(find.text('密码已重置，请用新密码登录'), findsOneWidget);
       expect(client.signedIn, isFalse);
-      expect(tester.widget<TextField>(fields.first).controller?.text, email);
-      expect(tester.widget<TextField>(fields.at(1)).controller?.text, isEmpty);
-      await tester.enterText(fields.at(1), newPassword);
+      expect(tester.widget<TextField>(fields.at(1)).controller?.text, email);
+      expect(tester.widget<TextField>(fields.at(2)).controller?.text, isEmpty);
+      await tester.enterText(fields.at(2), newPassword);
       await tester.pump();
       await tester.tap(find.descendant(of: form, matching: find.text('登录')));
       await _settleRequest(tester);

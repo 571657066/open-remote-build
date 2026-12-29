@@ -667,8 +667,8 @@ void main() {
     await tester.pumpAndSettle();
     final login = find.byType(LoginForm);
     final fields = find.descendant(of: login, matching: find.byType(TextField));
-    await tester.enterText(fields.at(0), 'alice@example.com');
-    await tester.enterText(fields.at(1), 'secret1');
+    await tester.enterText(fields.at(1), 'alice@example.com');
+    await tester.enterText(fields.at(2), 'secret1');
     tester.view.viewInsets = const FakeViewPadding(bottom: 318);
     await tester.pumpAndSettle();
     final submit = find.descendant(of: login, matching: find.text('登录'));
