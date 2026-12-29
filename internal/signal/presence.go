@@ -27,6 +27,16 @@ const (
 	terminalKeySuffix = "#terminal"
 )
 
+// deviceBaseKey strips every broker.devices slot suffix so all connections of
+// one device resolve to the same "user/id" base. Keep in sync with the
+// counterparts list in registerPresence.
+func deviceBaseKey(key string) string {
+	for _, suffix := range []string{hostKeySuffix, filesKeySuffix, displayKeySuffix, terminalKeySuffix} {
+		key = strings.TrimSuffix(key, suffix)
+	}
+	return key
+}
+
 // takeoverLease reserves an account host briefly for the device/session that
 // just evicted an active controller via POST /api/account/devices/{id}/takeover,
 // preventing a displaced controller's automatic rejoin from stealing the slot back.

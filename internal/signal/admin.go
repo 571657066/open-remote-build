@@ -173,7 +173,7 @@ func (s *AccountStore) accountUsers() ([]string, map[string]credentialRecord, er
 func (b *broker) onlineDevicesLocked() map[string]bool {
 	online := map[string]bool{}
 	for key, entry := range b.devices {
-		base := strings.TrimSuffix(strings.TrimSuffix(strings.TrimSuffix(key, hostKeySuffix), filesKeySuffix), displayKeySuffix)
+		base := deviceBaseKey(key)
 		if b.config.Accounts.alive(entry.owner) {
 			online[base] = true
 		}

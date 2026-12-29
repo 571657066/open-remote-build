@@ -624,6 +624,7 @@ type activeSessionJSON struct {
 }
 
 func (b *broker) statusOverview(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	now := time.Now()
 	b.mu.Lock()
 	online := 0
@@ -767,6 +768,7 @@ func readStatusAudit(s *AccountStore, types map[string]bool, offset, limit int) 
 }
 
 func (b *broker) statusRecords(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	q := r.URL.Query()
 	filter := q.Get("filter")
 	if filter == "" {

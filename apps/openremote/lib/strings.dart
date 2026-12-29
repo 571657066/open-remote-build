@@ -1905,10 +1905,6 @@ class S {
   String get createAccount => _t('注册账号', 'Create account');
   String get changeServer => _t('更改', 'Change');
   String get serverAddress => _t('服务器地址', 'Server address');
-  String get serverHint => _t(
-    '填写开源远控服务器地址。公网地址使用 HTTPS，局域网地址可用 HTTP。',
-    'Enter your Open Remote server address. Use HTTPS for public servers. Local servers may use HTTP.',
-  );
   String get serverPlainTag => _t('未加密', 'Not encrypted');
   String get serverPlainHint => _t(
     '此连接未加密，同一网络中的其他人可能获取登录信息。建议使用 HTTPS。',

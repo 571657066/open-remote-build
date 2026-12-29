@@ -99,14 +99,14 @@ const serverStatusHTML = `<!doctype html>
   </div>
 
   <div class="cards">
-    <div class="stat"><div class="k">在线设备</div><div class="v" id="sOnline">—</div><div class="n" id="sUptime">运行时长 —</div></div>
+    <div class="stat"><div class="k">在线设备</div><div class="v" id="sOnline">—</div></div>
     <div class="stat"><div class="k">当前远控会话</div><div class="v" id="sSess">0</div><div class="n" id="sPaths">直连 0 · 中继 0</div></div>
-    <div class="stat"><div class="k">信令连接数</div><div class="v"><span id="sConn">—</span> <span class="u" id="sConnLim"></span></div><div class="n">连到本服务的信令长连接（局域网直连不走这里）</div></div>
+    <div class="stat"><div class="k">信令连接数</div><div class="v"><span id="sConn">—</span> <span class="u" id="sConnLim"></span></div></div>
     <div class="stat"><div class="k">飞牛统一网关通道</div><div class="v" style="font-size:19px" id="sSock">检测中…</div><div class="n mono" id="sEntry">入口 /app/openremote</div></div>
   </div>
 
   <div class="card" id="activeCard" style="display:none">
-    <div class="card-h"><h2>正在进行中的连接</h2><span class="muted" id="activeNote"></span></div>
+    <div class="card-h"><h2>正在进行中的连接</h2></div>
     <div class="table-box"><table>
       <thead><tr><th>已连接时长</th><th>被控设备</th><th>主控方</th><th>类型</th><th>线路</th><th>延迟</th><th>上行 / 下行速率</th></tr></thead>
       <tbody id="activeBody"></tbody>
@@ -125,7 +125,6 @@ const serverStatusHTML = `<!doctype html>
         <button class="sm" onclick="loadRecords()">刷新记录</button>
       </div>
     </div>
-    <div class="muted" style="margin-bottom:8px">读取服务端已有审计日志快照，不在连接链路上做任何同步写盘；连接过程零额外开销。</div>
     <div class="table-box">
       <table>
         <thead><tr><th>时间</th><th>类型</th><th>账号</th><th>主控 / 操作人</th><th>被控设备</th><th>主控 IP / 被控 IP</th><th>时长</th><th style="min-width:180px">详情</th></tr></thead>
@@ -140,12 +139,11 @@ const serverStatusHTML = `<!doctype html>
   </div>
 
   <div class="card">
-    <div class="card-h"><h2>日志目录与本地日志文件</h2><span class="muted">保存在 NAS 本地目录，容器重启/覆盖升级不丢失</span></div>
+    <div class="card-h"><h2>日志目录与本地日志文件</h2></div>
     <div class="kv">
       <div>当前目录（NAS 路径）：<strong class="mono" id="curNasDir">—</strong></div>
       <div>server.log 大小：<span id="szSrv">—</span>　connections.log 大小：<span id="szConn">—</span></div>
     </div>
-    <div class="muted" style="margin-top:8px">默认 <span class="mono">/data</span> 对应飞牛应用数据目录下的 <span class="mono">data</span> 文件夹；也可选择 <span class="mono">/vol1/...</span> 等任意 NAS 本地文件夹。修改立即生效，无需重启。</div>
     <div class="logdir-bar">
       <input type="text" id="logDirInput" placeholder="例如 /vol1/1000/openremote-logs 或 /data/logs" autocomplete="off">
       <button onclick="openPicker()">浏览 NAS 目录…</button>
@@ -154,13 +152,11 @@ const serverStatusHTML = `<!doctype html>
     <div class="row" style="margin-top:12px">
       <button class="sm" onclick="showTail('server')">预览服务日志</button>
       <button class="sm" onclick="showTail('connections')">预览连接日志</button>
-      <button class="sm" onclick="downloadLog('server')">下载服务日志到电脑本地</button>
-      <button class="sm" onclick="downloadLog('connections')">下载连接记录到电脑本地</button>
+      <button class="sm" onclick="downloadLog('server')">下载服务日志</button>
+      <button class="sm" onclick="downloadLog('connections')">下载连接记录</button>
     </div>
-    <pre id="logPreview">点击上方「预览」可在此查看最近日志，或点「下载」保存到电脑本地目录。</pre>
+    <pre id="logPreview"></pre>
   </div>
-
-  <div class="muted" style="text-align:center;margin-top:18px">页面每 10 秒自动刷新一次状态（页面最小化时暂停） · 通过飞牛通行证 Cookie 鉴权访问</div>
 </div>
 
 <div class="modal-mask" id="pickerMask">
@@ -176,7 +172,6 @@ const serverStatusHTML = `<!doctype html>
       </div>
       <div class="row" style="justify-content:space-between;margin-bottom:8px">
         <button class="sm" id="btnPickerNew">＋ 新建文件夹</button>
-        <span class="muted">单击文件夹进入；确认下方当前文件夹后点「选择此目录」</span>
       </div>
       <div id="pickerList"><div class="empty">正在读取…</div></div>
       <div class="picker-status" id="pickerStatus">正在初始化目录浏览器…</div>
@@ -256,9 +251,8 @@ const serverStatusHTML = `<!doctype html>
 
   window.loadOverview = function() {
     return api("/overview").then(function(d) {
-      document.getElementById("verLine").textContent = "版本 " + (d.version || "未知") + " · 已运行 " + fmtDur(d.uptimeSec) + (d.fnosUser ? " · 飞牛管理员：" + d.fnosUser : "") + "（本页仅飞牛管理员可见）";
+      document.getElementById("verLine").textContent = "版本 " + (d.version || "未知") + " · 已运行 " + fmtDur(d.uptimeSec) + (d.fnosUser ? " · 飞牛管理员：" + d.fnosUser : "");
       document.getElementById("sOnline").textContent = d.onlineDevices;
-      document.getElementById("sUptime").textContent = "已登录账号并连入本服务的设备（局域网直连不计入）";
       document.getElementById("sSess").textContent = d.activeSessions;
       var pa = d.paths || {};
       document.getElementById("sPaths").textContent = "直连 " + (pa.direct || 0) + " · 中继 " + (pa.relay || 0);
@@ -270,7 +264,6 @@ const serverStatusHTML = `<!doctype html>
       var ac = document.getElementById("activeCard");
       if (d.sessions && d.sessions.length) {
         ac.style.display = "";
-        document.getElementById("activeNote").textContent = "共 " + d.sessions.length + " 路进行中，实时刷新";
         document.getElementById("activeBody").innerHTML = d.sessions.map(function(s) {
           return "<tr><td>" + esc(fmtDur(s.durationSec)) + "</td>" +
             "<td>" + esc(s.hostName || s.hostDevice || s.hostUser) + "<div class='muted'>" + esc(s.hostIp || "") + "</div></td>" +
@@ -317,7 +310,7 @@ const serverStatusHTML = `<!doctype html>
             "<td>" + esc(e.durationText) + "</td>" +
             "<td class='wrapcol'>" + esc(e.detail || "—") + "</td></tr>";
         }).join("");
-        document.getElementById("recBody").innerHTML = rows || "<tr><td colspan='8' class='empty'>暂无相关记录，产生远程连接后会自动出现在这里</td></tr>";
+        document.getElementById("recBody").innerHTML = rows || "<tr><td colspan='8' class='empty'>仅记录经服务器信令配对的远控；局域网直连与协商失败的连接不产生记录</td></tr>";
         var pages = Math.max(1, Math.ceil(state.total / state.limit));
         var cur = Math.floor(state.offset / state.limit) + 1;
         document.getElementById("pgInfo").textContent = "共 " + state.total + " 条 · 第 " + cur + "/" + pages + " 页";

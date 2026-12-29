@@ -572,15 +572,6 @@ class _LoginFormState extends State<LoginForm> {
             textInputAction: TextInputAction.done,
             onSubmitted: (_) => _submitFnos(),
           ),
-        Padding(
-          padding: const EdgeInsets.only(top: ORSpace.xs),
-          child: Text(
-            _fnosLoggedIn
-                ? '已缓存 $_fnosLoggedUser 的飞牛通行证：密码留空可直接登录，填密码则用于切换账号或刷新过期通行证。'
-                : '首次登录会自动在飞牛网关上创建对应账号，并绑定这台电脑。',
-            style: t.caption.copyWith(color: c.textTertiary),
-          ),
-        ),
         AnimatedSize(
           duration: ORMotion.fast,
           child: _error != null
@@ -1152,7 +1143,6 @@ class _ServerAddressEditorState extends State<_ServerAddressEditor> {
   bool _fnosBusy = false;
   bool _fnosLoggedIn = false;
   bool _showFnosOtp = false;
-  String _fnosUserLabel = '';
   String? _fnosMessage;
   bool _fnosMessageOk = false;
 
@@ -1189,7 +1179,6 @@ class _ServerAddressEditorState extends State<_ServerAddressEditor> {
     if (!mounted) return;
     setState(() {
       _fnosLoggedIn = st.loggedIn;
-      _fnosUserLabel = st.username;
       if (st.username.isNotEmpty && _fnosUser.text.isEmpty) {
         _fnosUser.text = st.username;
       }
@@ -1231,7 +1220,6 @@ class _ServerAddressEditorState extends State<_ServerAddressEditor> {
       setState(() {
         _fnosBusy = false;
         _fnosLoggedIn = true;
-        _fnosUserLabel = _fnosUser.text.trim();
         _fnosPass.clear();
         _fnosOtp.clear();
         _fnosExpanded = false;
@@ -1294,13 +1282,6 @@ class _ServerAddressEditorState extends State<_ServerAddressEditor> {
               ),
               const SizedBox(height: ORSpace.xs),
               if (!_fnosExpanded) ...[
-                Text(
-                  _fnosLoggedIn
-                      ? '飞牛账号 $_fnosUserLabel 的 Cookie 已保存，本机与后台远控进程自动共用'
-                      : '服务器地址以 /app/ 开头时，需先登录一次飞牛获取通行证 Cookie',
-                  style: t.caption.copyWith(color: c.textTertiary),
-                ),
-                const SizedBox(height: ORSpace.xs),
                 Align(
                   alignment: Alignment.centerLeft,
                   child: ORButton(
@@ -1311,11 +1292,6 @@ class _ServerAddressEditorState extends State<_ServerAddressEditor> {
                   ),
                 ),
               ] else ...[
-                const SizedBox(height: ORSpace.xs),
-                Text(
-                  '填 NAS 的飞牛登录账号密码（仅保存在你自己电脑本地，用于通行证过期自动续期），登录后软件自动带 Cookie 访问。',
-                  style: t.caption.copyWith(color: c.textTertiary),
-                ),
                 const SizedBox(height: ORSpace.sm),
                 ORTextField(
                   controller: _fnosUser,
@@ -1449,8 +1425,6 @@ class _ServerAddressEditorState extends State<_ServerAddressEditor> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text(s.serverHint, style: t.label),
-        const SizedBox(height: ORSpace.md),
         ORTextField(
           controller: _address,
           placeholder: 'https://relay.example.com',

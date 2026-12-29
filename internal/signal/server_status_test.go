@@ -72,9 +72,15 @@ func TestServerStatusRoutesAndRecords(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &ov); err != nil || ov["ok"] != true || ov["version"] != "test-2.1.0" {
 		t.Fatalf("overview payload=%v err=%v", ov, err)
 	}
+	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("overview Cache-Control=%q, want no-store", got)
+	}
 
 	// Session filter merges session_start + session_end (50 total).
 	rec = serveStatusAsFnOSAdmin(h, httptest.NewRequest("GET", "/server-status/api/records?filter=session&offset=0&limit=30", nil))
+	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("records Cache-Control=%q, want no-store", got)
+	}
 	var page struct {
 		Total  int                `json:"total"`
 		Events []statusRecordJSON `json:"events"`
@@ -101,6 +107,44 @@ func TestServerStatusRoutesAndRecords(t *testing.T) {
 	}{}
 	if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil || page.Total != 1 || len(page.Events) != 1 || page.Events[0].TypeLabel != "登录成功" {
 		t.Fatalf("login filter total=%d err=%v", page.Total, err)
+	}
+}
+
+func TestServerStatusCopyCleanup(t *testing.T) {
+	h := NewServer(ServerConfig{StatusPage: true})
+	rec := serveStatusAsFnOSAdmin(h, httptest.NewRequest("GET", "/server-status", nil))
+	if rec.Code != 200 {
+		t.Fatalf("status page code=%d", rec.Code)
+	}
+	page := rec.Body.String()
+	for _, want := range []string{
+		"OpenRemote 服务状态",
+		"在线设备", "当前远控会话", "信令连接数", "连接记录",
+		"下载服务日志", "下载连接记录",
+		"仅记录经服务器信令配对的远控；局域网直连与协商失败的连接不产生记录",
+	} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("status page missing %q", want)
+		}
+	}
+	for _, removed := range []string{
+		"读取服务端已有审计日志快照",
+		"对应飞牛应用数据目录下的",
+		"页面每 10 秒自动刷新一次状态",
+		"点击上方「预览」可在此查看最近日志",
+		"（本页仅飞牛管理员可见）",
+		"保存在 NAS 本地目录，容器重启/覆盖升级不丢失",
+		"连到本服务的信令长连接（局域网直连不走这里）",
+		"已登录账号并连入本服务的设备（局域网直连不计入）",
+		"下载服务日志到电脑本地",
+		"下载连接记录到电脑本地",
+		"路进行中，实时刷新",
+		"单击文件夹进入；确认下方当前文件夹后点「选择此目录」",
+		"暂无相关记录，产生远程连接后会自动出现在这里",
+	} {
+		if strings.Contains(page, removed) {
+			t.Fatalf("status page still contains removed copy %q", removed)
+		}
 	}
 }
 
