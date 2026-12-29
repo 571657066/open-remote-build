@@ -90,3 +90,9 @@
 - 评审修复：1) Standards 硬违规——T1(`64e26c7`) 单独检出时因 TextField 下标 +1 测试必红，违反 COMMIT_STYLE「代码与测试同提交」，已 soft-reset 合并为 `102d8c3`；2) Spec 提示 `_applyServerAddress` 的 `&& !AppState.demoMode` 例外，核实 demo 构建 `g.server` 恒空、`addr == g.server` 先 return true 不会触发 setServer('')，此例外为 demo 本地登录所必需，保留并加注说明
 - QA：`flutter analyze` 零告警；关联 5 个测试文件 52/50 通过（含新增 14 条 fnos 用例与位移回归修正），2 条 `pumpAndSettle timed out`（LAN and account directories coexist / pull to refresh works on empty list）为合并前基线既有失败，逐条一致。skip: apple-design/浏览器 QA — Flutter Windows 原生桌面应用，复用现有组件与文案词条，沿袭决策 #5
 - 执行模式：标准模式；换路次数：0；遗留待办新增 1 条（基线 2 条 pumpAndSettle 超时，裁决：下次再说）
+
+## [2026-12-29 17:45] 决策 #15 — fnos-login-server-field / —
+- 阶段：交付
+- 事件：源码 fast-forward 推送到构建仓库 571657066/open-remote-build master（99d761d..5ca919a），触发 Windows 出包 workflow_dispatch（run 52492021943 success），下载 OpenRemote-Windows-x64 产物
+- 模型变更：无
+- 交付：`D:\WorkBuddy\2026-12-24-09-18-53\OpenRemote-Tailscale-Win64.zip`（48415245 B，75 条目，含新编译 data/app.so 与既有 install-lock-service.bat、锁屏远控说明 txt）。本机旧 `OpenRemote-Tailscale-Win64\` 目录的 exe/dll 被运行中客户端占用无法就地覆盖，保留不动（未结束用户进程）；用户需先退出客户端再用新 zip 覆盖目录。下载脚本 `.scratch/fnos-login-server-field/fetch_win_build.py` 遇 GitHub artifact 302→Azure 401（urllib 跟随重定向泄露 Authorization），已改用 curl 下载成功
