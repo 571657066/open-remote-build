@@ -3,6 +3,7 @@
 ## 遗留待办
 - [下次再说] ci.yml Web 测试中 3 个 fork 历史局域网测试（qr_sign_in_test 局域网用例、mobile_device_list_test 两处局域网配对 pumpAndSettle）在合并前基线即失败，与 Windows 客户端出包无关，裁决：下次再说。
 - [下次再说] 飞牛账号若开启二步验证（2FA），Cookie 过期后的后台静默续期因无动态码会失败，需用户在登录框重输账号密码+动态码一次（已有清晰提示），裁决：下次再说。
+- [下次再说] `mobile_device_list_test.dart` 中 2 条 `pumpAndSettle timed out`（LAN and account directories coexist across sign-in and sign-out、pull to refresh works on an empty list and ignores stale data）在合并前基线即稳定失败，与登录页改动无关，裁决：下次再说。
 
 ## [2026-12-29 13:52] 决策 #1 — fnos-account-sso / —
 - 阶段：模式选择
@@ -70,3 +71,22 @@
 - 事件：code-review 双轴评审（Standards × Spec）：修 2 处实质问题，其余基线 smell 属判断项保留最小实现
 - 模型变更：无
 - 修复：1) `scripts/package-nas-fpk.py` 补 SPDX-License-Identifier 与 NOTICE 署名头（CONTRIBUTING.md 第 3、12 条硬违规）；2) dev-log 决策 #7/#8/#9 时序倒置，重排为按时间升序。Spec 轴无阻断性缺失，changelog 分隔符与 `--build` 扩展口子属判断项，不改交付产物
+
+## [2026-12-29 16:20] 决策 #12 — fnos-login-server-field / —
+- 阶段：前置检查 + 模式选择
+- 事件：用户「按流程」「glm-5.3 思考，hy4.1 flash 实施」，要求改飞牛网关登录弹窗：删底部「服务器 ... 更改」行、上方加服务器地址输入框、删「使用飞牛 NAS 账号直接登录，无需注册」提示词。仓库路径 D:\WorkBuddy\2026-12-24-09-18-53\open-remote，工作树仅既有未跟踪 open-remote.exe；dev-log 遗留待办 2 条均「下次再说」，与本次无关。参考截图已存 .scratch/fnos-login-server-field/reference/
+- 分工：思考 glm-5.3（subagent_router resolve → glm-planner）；实施「hy4.1 flash」路由未匹配，沿用上一轮用户确认的免费档 hy3-implementer（Hy3 免费轻量版），如用户要改派需明确说明
+
+## [2026-12-29 16:30] 决策 #13 — fnos-login-server-field / —
+- 阶段：规划 + 门禁
+- 事件：glm-planner 先出方案 A 窄改计划，门禁用户要求解释「所有登录形态统一」后改选方案 B；planner 修订 brainstorm.md 与 plan.md。门禁拍板：范围 = 方案 B（网关与经典两种登录形态顶部统一加「服务器地址输入框 + 检查服务器按钮」，登录时生效）；登录页彻底删除所有 ServerLine 不留兜底行；移动端 LoginPage 顶部同步删；加检查按钮（复用 checkServer）。planner 拍板范围内另定 4 项判断（QR 分支不加地址入口、resetAccount 不显示地址框、跨模式只 setServer 不登录、删 ServerLine 死代码类定义），无新增待确认
+- 模型变更：无
+
+## [2026-12-29 16:45] 决策 #14 — fnos-login-server-field / —
+- 阶段：实施 + QA + 评审收尾
+- 事件：hy3-implementer 按 T1/T2 施工并修位移回归；评审后合并两提交为单提交 `102d8c3`（代码与测试同提交，满足 COMMIT_STYLE.md）
+- 模型变更：无
+- 实现：登录表单（网关与经典两种形态）顶部加 `_serverAddressField`（`ORUnderlineField` + 检查服务器按钮，复用 checkServer，与登录互不阻塞）；`_applyServerAddress()` 登录时生效（空地址拦截、地址变化先 setServer 再登录、禁用 Cookie 直登、跨模式只切换不登录）；删「使用飞牛 NAS 账号直接登录，无需注册」提示词；彻底删除登录页 `ServerLine`（桌面弹窗底部容器、移动页顶部、死代码类定义），保留非登录页 editServer 入口与错误恢复按钮
+- 评审修复：1) Standards 硬违规——T1(`64e26c7`) 单独检出时因 TextField 下标 +1 测试必红，违反 COMMIT_STYLE「代码与测试同提交」，已 soft-reset 合并为 `102d8c3`；2) Spec 提示 `_applyServerAddress` 的 `&& !AppState.demoMode` 例外，核实 demo 构建 `g.server` 恒空、`addr == g.server` 先 return true 不会触发 setServer('')，此例外为 demo 本地登录所必需，保留并加注说明
+- QA：`flutter analyze` 零告警；关联 5 个测试文件 52/50 通过（含新增 14 条 fnos 用例与位移回归修正），2 条 `pumpAndSettle timed out`（LAN and account directories coexist / pull to refresh works on empty list）为合并前基线既有失败，逐条一致。skip: apple-design/浏览器 QA — Flutter Windows 原生桌面应用，复用现有组件与文案词条，沿袭决策 #5
+- 执行模式：标准模式；换路次数：0；遗留待办新增 1 条（基线 2 条 pumpAndSettle 超时，裁决：下次再说）
