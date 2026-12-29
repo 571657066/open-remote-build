@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
+# OpenRemote original portions only. Copyright (c) 2026 pepedd864.
+# See LICENSE and NOTICE (GPLv3 section 7(b) attribution). No warranty.
+# Third-party materials retain their own licenses. See THIRD_PARTY.md.
+
 """Repack a fnOS (飞牛 NAS) FPK whose inner app.tgz is a plain tar.
 
 The 2.1.3 FPK shipped with an uncompressed tar named ``app.tgz``; fnOS unpacks
