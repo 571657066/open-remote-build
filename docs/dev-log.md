@@ -112,3 +112,13 @@
 - QA：`go test ./internal/signal/...`（GOTOOLCHAIN=local）全绿；`flutter analyze` No issues found!；`flutter test test/fnos_login_form_test.dart` 16/16；状态页 HTML/JS 无悬空 id 引用
 - 交付：源码推送构建仓库 571657066/open-remote-build master（c1fd9a7..08e6f73），Windows 出包 run 52506525337 success，重打 `OpenRemote-Tailscale-Win64.zip`（48414066 B，75 条目，新 data/app.so md5 cecafd35…）；按官方 Dockerfile 参数（CGO_ENABLED=0 -trimpath -ldflags='-s -w'）重编 linux amd64(17031330 B)/arm64(15663266 B)，替换内层二进制重打 `OpenRemote-NAS-Server.fpk` 升 2.1.5（14958807 B，checksum=md5(app.tgz) 闭环，外层/内层各 20 成员），同步 `OpenRemote-NAS-Server.zip` 与源目录两二进制；2.1.4 备份为 `OpenRemote-NAS-Server-2.1.4-备份.fpk`
 - 执行模式：标准模式；换路次数：0；遗留待办不变（3 条均「下次再说」）
+
+## [2026-12-30 11:45] 决策 #18 — login-dialog-fix / —
+- 阶段：前置检查 + 探查 + 实施 + 评审 + 交付
+- 事件：用户「按流程」报四项：1) 登录框右上角加叉号关闭；2) 新装首启服务器地址与账号输入框必须为空；3) 未登录成功前不得缓存飞牛通行证（截图为「已缓存 yczm 的飞牛通行证」提示）；4) 未登录且未连 NAS 不应扫描/显示其他外网设备（截图右上角「未登录」却显示设备卡片）。用户未点名分工，按 [0] 由主 Agent 亲自规划实施
+- 根因：问题1=LoginDialog 用 ORDialog showClose:false 无关闭入口；问题2=didChangeDependencies 把 g.server 同步进 _serverAddress 且 _loadFnosPrefill/_loadFnosStatus 无登录态门控回填缓存账号；问题3=fnos-auth login 验证飞牛账号后立即落盘 fnos-gateway.json（早于 OpenRemote 登录成功）；问题4=restore() 无条件 _startLan 启动 LAN helper/mDNS 并加载 lan.pairs.v1 残留配对（Explore 证实设备来自本地残留+启动即扫描，非服务端下发）
+- 门禁：问题3 拍板「登录成功后才落盘」；问题4 拍板「禁用扫描+隐藏设备卡片」；问题2 含忽略残留强制空；叉号放右上、QR 折角下移避让
+- 实施：T1 LoginDialog showClose:true（ORDialog 自带关闭钮），非网关 _CornerToggle 下移 top:48 避让；T2 _loadFnosPrefill/_loadFnosStatus 回填加 loggedIn 门控；T3 Go fnosgw.Login 拆 Authenticate+Save、fnos-auth login 加 -no-save、新增 save 子命令，Dart 侧 loginFnosGateway 默认不落盘改内存态 entry（gateway_cookie_io 内存优先于落盘，复用 matchGatewayCookie host/path 匹配），_submitFnos 登录成功后才 saveFnosGateway、失败清内存态，_ServerAddressEditor._loginFnos 仅取通行证不落盘（文案如实），refreshFnosGatewaySilently（已登录续期）恢复落盘；T4 restore() 移除无条件 _startLan、signedIn() 内 getInstance 后 _startLan（loggedIn 双重守卫）、signOut() 调 lan.pause()（_allowScan=false、清内存 paired/seen、持久化不动）、LanDirectory._prefs 可空 _save/setVisible 守卫、_discover/_probe/_path 回调加 _allowScan 门控
+- QA：go test ./internal/fnosgw/... ./cmd/open-remote/... 全绿；flutter analyze No issues found!；fnos_login_form_test 19/19（新增叉号可关闭、未登录不回填、未登录不加载 LAN 三条）；settings 5/5、two_factor 1/1、recovery 8/8；mobile_device_list +22 -2 与基线失败集合完全一致（coexist/pull-to-refresh 为注册在案基线失败，失败模式未恶化）。过程坑：mobile 测试曾因合并设备走 HTTP 客户端 404 且 fake-async 下 HTTP 不调度而挂 10 分钟，经 5 轮插桩二分定位后按「coexist 基线本就未通过」回退该用例保持基线一致；shell.dart _showLanding 硬门控破坏无关 LAN 会话测试，按「不做额外改动」回退，需求由 LAN 不启动+内存清理保证
+- 提交：485f66b（单自洽提交，14 文件）；评审（双轴）于交付后补记
+- 模型变更：无
