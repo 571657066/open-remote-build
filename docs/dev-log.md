@@ -127,3 +127,12 @@
 
 - 交付：源码推送构建仓库 571657066/open-remote-build master（db097c9..36fe4cf），Windows 出包 run 52678133744 success（05093c9a 的 run 52677044814 被评审修复取代），重打 `OpenRemote-Tailscale-Win64.zip`（48419519 B→48419516 B，75 条目，app.so 7c6e1f6d/exe 032175aa 经独立重新下载 run artifact 逐项比对一致，含 install-lock-service.bat 与说明 txt）；Go 服务端二进制不受评审修复（纯 Dart）影响，按官方参数（CGO_ENABLED=0 -trimpath -ldflags='-s -w'）重编 linux amd64(17035426 B, 16d3f178…)/arm64(15663266 B, d3a38a98…) 替换内层重打 `OpenRemote-NAS-Server.fpk` 升 2.1.6（14960911 B，version=2.1.6、checksum=md5(app.tgz) 闭环、外层/内层各 20 成员、双 magic 1f8b），同步 `OpenRemote-NAS-Server.zip` 与源目录两二进制；2.1.5 备份为 `OpenRemote-NAS-Server-2.1.5-备份.fpk`。观察：交付目录 Win zip 在上轮交付后曾被外部替换为与本次构建字节相同的内容（来源不明，旧件未留存，属遗留观察项）
 - 执行模式：标准模式；换路次数：0；遗留待办不变（基线 2 条 mobile 测试失败维持「下次再说」裁决）+ 新增 1 条观察项
+
+## [2026-12-30 14:10] 决策 #19 — login-remember-password / —
+- 阶段：规划 + 实施 + QA + 交付
+- 事件：用户「继续」延续既定分工（glm-5.4-planner 思考、hy3-implementer 实施），落地上轮规划的「首启全空 / 登出后回显地址+账号 / 记住密码勾选框」需求。用户明确纠正此前「未登录绝不回填」偏离真实诉求：首启全空与登出回显其实矛盾，需以「缓存条目存在且服务器匹配」区分
+- 规划：`.scratch/login-remember-password/brainstorm.md` 与 `plan.md`，切片 T2→T1→T3；回显门控改为「缓存条目存在且 `_sameGatewayEndpoint` 匹配当前地址」替代 `loggedIn` 早退，不做免密直登（`_fnosLoggedIn` 仍要 `g.loggedIn`）；记住状态派生自缓存条目 password，不新增存储、不改 Go 业务代码
+- 实施：`13508f5`（单自洽提交，5 文件）。T2 `FnosGatewayStatus.password` + `@visibleForTesting` 钩子对象（io/stub 同签名，生产不设置）+ `_loadFnosPrefill` 门控改写 + `_pumpLogin` 默认注入空缓存隔离 `%APPDATA%`；T1 `_rememberFnosPass`/`_fnosPassPrefilled` + `ORPressable+24×24 ORCheckbox`「记住密码」勾选行（沿用 conflict_dialog 先例）+ 纯函数 `fnosEntryToPersist` + `saveFnosGateway(rememberPassword:)` + `forgetFnosGatewayPassword`（取消勾选立即擦除已落盘密码并清空回填框，不清手输）+ `_submitFnos` 传参；T3 `fnosgw_test.go` 两条契约测试（password 空时 omitempty、RefreshForServer 报错），Go 业务零改动
+- QA：`flutter analyze` No issues found!；`fnos_login_form_test.dart` 29/29（原 19 含 1 条改写 + T2 3 条 + T1 7 条，全走钩子隔离真实缓存）；settings+recovery 13/13；全量 430 passed / 8 failed 与干净 HEAD worktree 复核失败集合完全一致（mobile 2、qr 1、release_updates 5 均为在案基线）；`go test ./internal/fnosgw/... ./cmd/open-remote/...`、`go vet ./...` 通过（GOTOOLCHAIN=local）；stub 与 io 公开 API 静态一致；无真实密码入代码/日志
+- 交付：源码推送构建仓库 571657066/open-remote-build master（a42ee37..13508f5），Windows 出包 run 52690610698 success，重打 `OpenRemote-Tailscale-Win64.zip`（48418861 B，75 条目，app.so f1a2a5e3/exe 47f4328c，含 install-lock-service.bat 与说明 txt）；旧 zip 备份 `OpenRemote-Tailscale-Win64-2.1.6-备份.zip`。本次无 Go 业务改动，helper 与 NAS FPK 无需重编重打；本地 `OpenRemote-Tailscale-Win64\` 目录已就地覆盖为新版（app.so f1a2a5e3）。过程坑：重打脚本读写同一 zip 致 BadZipFile，从备份恢复后以独立读取源重打成功
+- 执行模式：标准模式；换路次数：0；遗留待办不变（基线 2 条 mobile 测试失败与观察项维持「下次再说」）
