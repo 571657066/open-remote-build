@@ -1182,7 +1182,10 @@ class _ServerAddressEditorState extends State<_ServerAddressEditor> {
 
   @override
   void dispose() {
-    clearMemoryFnosGateway();
+    // Keep the in-memory pass when the user has verified credentials and is
+    // heading back to the login form to finish sign-in (which persists them);
+    // otherwise drop them so an aborted flow never caches anything.
+    if (!_fnosMessageOk) clearMemoryFnosGateway();
     _address.removeListener(_onAddressChanged);
     _address.dispose();
     _fnosUser.dispose();

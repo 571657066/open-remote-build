@@ -95,7 +95,10 @@ class AppState extends ChangeNotifier {
       updates = updates ?? ReleaseUpdates() {
     this.updates.addListener(notifyListeners);
     if (!kIsWeb) {
-      fnosGatewayAutoRefresh = refreshFnosGatewaySilently;
+      // Silent fnOS gateway re-auth is a signed-in-only path: it reuses the
+      // persisted credentials, which only exist after a successful sign-in.
+      fnosGatewayAutoRefresh = (uri) =>
+          loggedIn ? refreshFnosGatewaySilently(uri) : Future.value(false);
     }
   }
 

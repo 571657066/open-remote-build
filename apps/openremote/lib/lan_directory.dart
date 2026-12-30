@@ -195,10 +195,15 @@ class LanDirectory with WidgetsBindingObserver {
       _observing = false;
     }
     unawaited(_stopDiscovery());
-    // Drop in-memory device lists so an unauthenticated client shows nothing.
+    // Drop in-memory device lists and session state so an unauthenticated
+    // client shows nothing and the next sign-in starts from a clean slate.
     // The persisted lan.pairs.v1 store is untouched and reloads on next sign-in.
     paired.clear();
     seen.clear();
+    _manual.clear();
+    _addresses.clear();
+    origin = '';
+    hostToken = '';
     changed();
   }
 
@@ -243,7 +248,9 @@ class LanDirectory with WidgetsBindingObserver {
   }
 
   Future<void> _launch() async {
-    if (_closed || _starting || active) return;
+    // Only a signed-in session may spawn the LAN helper; an in-flight launch
+    // from before a sign-out must not bring the helper back up.
+    if (_closed || !_allowScan || _starting || active) return;
     _starting = true;
     try {
       identityUnavailable = false;
