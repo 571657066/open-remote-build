@@ -10,9 +10,10 @@ class FnosGatewayStatus {
 }
 
 class FnosGatewayLoginResult {
-  const FnosGatewayLoginResult(this.ok, [this.error = '']);
+  const FnosGatewayLoginResult(this.ok, [this.error = '', this.entry]);
   final bool ok;
   final String error;
+  final Map<String, Object?>? entry;
 }
 
 Future<FnosGatewayStatus> readFnosGatewayStatus() async => const FnosGatewayStatus();
@@ -22,8 +23,13 @@ Future<FnosGatewayLoginResult> loginFnosGateway({
   required String username,
   required String password,
   String otp = '',
+  bool save = false,
 }) async =>
     const FnosGatewayLoginResult(false, '当前平台不支持本地飞牛登录');
+
+Future<bool> saveFnosGateway(FnosGatewayLoginResult result) async => false;
+
+void clearMemoryFnosGateway() {}
 
 Future<bool> refreshFnosGatewaySilently(Uri uri) async => false;
 

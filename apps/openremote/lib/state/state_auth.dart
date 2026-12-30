@@ -94,6 +94,13 @@ extension AppStateAuth on AppState {
     unawaited(_startFilesHost(filesEpoch));
     unawaited(_startTerminal());
     unawaited(_startPresence());
+    // Local device directory (mDNS discovery + LAN pairing) starts only after
+    // a successful sign-in, so an unauthenticated client never scans devices.
+    if (supportsLan) {
+      SharedPreferences.getInstance().then((prefs) {
+        if (!_disposed && !_quitting && loggedIn) _startLan(prefs);
+      }).catchError((Object _) {});
+    }
   }
 
   /// A desktop paired with a phone learns its server only after the approved
@@ -204,6 +211,8 @@ extension AppStateAuth on AppState {
     deviceTools.stop();
     _stopHost();
     _stopPolling();
+    _stopLanWorkers();
+    lan.pause();
     _covers.reset();
     final cleared = _covers.cache.clear();
     if (connected) await client.signOut();

@@ -5,6 +5,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:openremote_client/openremote_client.dart' as client;
 import 'package:openremote_native/openremote_native.dart';
 
 class FnosGatewayStatus {
@@ -16,9 +17,17 @@ class FnosGatewayStatus {
 }
 
 class FnosGatewayLoginResult {
-  const FnosGatewayLoginResult(this.ok, [this.error = '']);
+  const FnosGatewayLoginResult(
+    this.ok, [
+    this.error = '',
+    this.entry,
+  ]);
   final bool ok;
   final String error;
+
+  /// In-memory authenticated entry (cookie/credentials) not yet persisted.
+  /// Only saved to disk after the OpenRemote sign-in succeeds.
+  final Map<String, Object?>? entry;
 }
 
 String _filePath() {
@@ -57,11 +66,16 @@ Future<FnosGatewayStatus> readFnosGatewayStatus() async {
   }
 }
 
+/// Authenticates against the fnOS gateway without caching to disk by default.
+/// On success the returned [FnosGatewayLoginResult.entry] is installed as the
+/// in-memory gateway credential; call [saveFnosGateway] only after the
+/// OpenRemote sign-in succeeds.
 Future<FnosGatewayLoginResult> loginFnosGateway({
   required String server,
   required String username,
   required String password,
   String otp = '',
+  bool save = false,
 }) async {
   final helper = await OpenRemoteNative.helperInfo();
   if (helper == null) {
@@ -71,7 +85,7 @@ Future<FnosGatewayLoginResult> loginFnosGateway({
   try {
     process = await Process.start(
       helper.path,
-      const ['fnos-auth', 'login'],
+      ['fnos-auth', 'login', if (!save) '-no-save'],
       environment: helper.environment,
     );
     final stdoutFuture = process.stdout.transform(const Utf8Decoder(allowMalformed: true)).join();
@@ -101,7 +115,19 @@ Future<FnosGatewayLoginResult> loginFnosGateway({
       }
     }
     if (code == 0 && lastJson != null && lastJson['ok'] == true) {
-      return const FnosGatewayLoginResult(true);
+      final entry = {
+        'origin': lastJson['origin'] ?? '',
+        'server': lastJson['server'] ?? '',
+        'username': lastJson['username'] ?? '',
+        'password': lastJson['password'] ?? '',
+        'cookie': lastJson['cookie'] ?? '',
+      };
+      if (!save) {
+        client.setMemoryGatewayEntry(entry);
+      } else {
+        client.setMemoryGatewayEntry(null);
+      }
+      return FnosGatewayLoginResult(true, '', entry);
     }
     final errMsg = (lastJson?['error'] as String?) ?? '';
     if (errMsg.isNotEmpty) return FnosGatewayLoginResult(false, errMsg);
@@ -163,6 +189,7 @@ Future<bool> refreshFnosGatewaySilently(Uri uri) async {
       server: server,
       username: username,
       password: password,
+      save: true,
     );
     if (result.ok) {
       _lastSilentRefreshAt = DateTime.now();
@@ -176,7 +203,42 @@ Future<bool> refreshFnosGatewaySilently(Uri uri) async {
   return completer.future;
 }
 
+/// Persists the authenticated entry to disk. Call only after the OpenRemote
+/// sign-in succeeds so a failed attempt never caches fnOS credentials.
+Future<bool> saveFnosGateway(FnosGatewayLoginResult result) async {
+  final entry = result.entry;
+  if (!result.ok || entry == null || (entry['cookie'] as String? ?? '').isEmpty) {
+    return false;
+  }
+  final helper = await OpenRemoteNative.helperInfo();
+  if (helper == null) return false;
+  Process? process;
+  try {
+    process = await Process.start(
+      helper.path,
+      const ['fnos-auth', 'save'],
+      environment: helper.environment,
+    );
+    process.stdin.writeln(jsonEncode(entry));
+    await process.stdin.close();
+    final code = await process.exitCode.timeout(const Duration(seconds: 20));
+    if (code != 0) return false;
+    client.setMemoryGatewayEntry(null);
+    return true;
+  } on TimeoutException {
+    process?.kill();
+    return false;
+  } catch (_) {
+    process?.kill();
+    return false;
+  }
+}
+
+/// Drops any in-memory gateway credential (e.g. after a failed sign-in).
+void clearMemoryFnosGateway() => client.setMemoryGatewayEntry(null);
+
 Future<bool> clearFnosGateway() async {
+  clearMemoryFnosGateway();
   try {
     final p = _filePath();
     if (p.isEmpty) return false;

@@ -515,6 +515,11 @@ class OpenRemoteClient extends _OpenRemoteClientBase
 /// Returns the cached fnOS unified gateway Cookie header for [uri], if any.
 String gatewayCookieForUrl(Uri uri) => gw.gatewayCookieFor(uri);
 
+/// Sets/clears in-memory gateway credentials for an in-flight sign-in that has
+/// not been persisted yet. Takes precedence over the on-disk cache.
+void setMemoryGatewayEntry(Map<String, Object?>? entry) =>
+    gw.setMemoryGatewayEntry(entry);
+
 /// Optional hook to silently re-authenticate against fnOS and rewrite the
 /// shared cookie cache when a gateway request is rejected with `invalid token`.
 Future<bool> Function(Uri uri)? fnosGatewayAutoRefresh;

@@ -357,8 +357,10 @@ class AppState extends ChangeNotifier {
   bool expectsWallpaper(MockDevice device) => _covers.expects(device.id);
 
   /// Devices on the account (mock devices in the demo).
+  /// Before sign-in the LAN directory stays unloaded (see signedIn/_startLan),
+  /// so no device is exposed until authentication succeeds.
   List<MockDevice> get devices =>
-      supportsLan ? lan.merge(loggedIn?_remoteDevices:const [],client.device?.id) : connected ? _remoteDevices : (demoMode ? mockDevices : const []);
+      supportsLan ? lan.merge(loggedIn ? _remoteDevices : const [], client.device?.id) : connected ? _remoteDevices : (demoMode ? mockDevices : const []);
 
   /// Server-wide notifications pushed by administrators.
   List<ServerNotification> get notifications =>
@@ -478,7 +480,8 @@ class AppState extends ChangeNotifier {
         (prefs?.getStringList(_readNotificationsKey) ?? const <String>[]).toSet();
     _automaticHostUpdate = prefs?.getBool(_automaticHostUpdateKey) ?? false;
 
-    if (prefs != null) _startLan(prefs);
+    // LAN discovery/pairing is started only after sign-in succeeds (signedIn).
+    // Before that, do not load lan.pairs.v1, start the helper, or mDNS scan.
     final raw = prefs?.getString(_sessionKey);
     StoredSession? saved;
     if (raw != null) {

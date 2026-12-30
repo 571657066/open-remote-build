@@ -163,8 +163,10 @@ class _LoginFormState extends State<LoginForm> {
   }
 
   Future<void> _loadFnosPrefill() async {
+    // Never prefill fnOS credentials before a successful OpenRemote sign-in.
+    if (!AppScope.of(context).loggedIn) return;
     final st = await readFnosGatewayStatus();
-    if (!mounted) return;
+    if (!mounted || !AppScope.of(context).loggedIn) return;
     final currentServer = AppScope.of(context).server;
     setState(() {
       _fnosLoggedIn = st.loggedIn && _sameGatewayEndpoint(st.server, currentServer);
@@ -482,6 +484,7 @@ class _LoginFormState extends State<LoginForm> {
       _busy = true;
       _error = null;
     });
+    FnosGatewayLoginResult? freshEntry;
     try {
       if (!useExistingCookie) {
         final r = await loginFnosGateway(
@@ -490,8 +493,12 @@ class _LoginFormState extends State<LoginForm> {
           password: pass,
           otp: _fnosOtp.text.trim(),
         );
-        if (!mounted || g.server != addr) return;
+        if (!mounted || g.server != addr) {
+          clearMemoryFnosGateway();
+          return;
+        }
         if (!r.ok) {
+          clearMemoryFnosGateway();
           setState(() {
             _busy = false;
             if (r.error.contains('二次验证') || r.error.contains('验证码')) {
@@ -501,13 +508,22 @@ class _LoginFormState extends State<LoginForm> {
           });
           return;
         }
+        freshEntry = r;
       }
       await g.signInFnos();
-      if (!mounted || g.server != addr) return;
+      if (!mounted || g.server != addr) {
+        clearMemoryFnosGateway();
+        return;
+      }
+      // Cache fnOS credentials only after OpenRemote sign-in succeeds.
+      if (freshEntry != null) {
+        await saveFnosGateway(freshEntry);
+      }
       _fnosPass.clear();
       _fnosOtp.clear();
       widget.onSignedIn!();
     } on ORClientFailure catch (e) {
+      clearMemoryFnosGateway();
       if (mounted && g.server == addr) {
         setState(() {
           if (e.code == 'gateway_auth_required' || e.code == ORClientFailure.expired) {
@@ -520,6 +536,7 @@ class _LoginFormState extends State<LoginForm> {
         });
       }
     } catch (e) {
+      clearMemoryFnosGateway();
       if (mounted && g.server == addr) {
         setState(() => _error = '登录失败：$e');
       }
@@ -1146,15 +1163,26 @@ class _ServerAddressEditorState extends State<_ServerAddressEditor> {
   String? _fnosMessage;
   bool _fnosMessageOk = false;
 
+  bool _statusLoaded = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_statusLoaded) {
+      _statusLoaded = true;
+      unawaited(_loadFnosStatus());
+    }
+  }
+
   @override
   void initState() {
     super.initState();
     _address.addListener(_onAddressChanged);
-    unawaited(_loadFnosStatus());
   }
 
   @override
   void dispose() {
+    clearMemoryFnosGateway();
     _address.removeListener(_onAddressChanged);
     _address.dispose();
     _fnosUser.dispose();
@@ -1175,8 +1203,10 @@ class _ServerAddressEditorState extends State<_ServerAddressEditor> {
   }
 
   Future<void> _loadFnosStatus() async {
+    // Do not surface cached fnOS credentials before OpenRemote sign-in succeeds.
+    if (!AppScope.of(context).loggedIn) return;
     final st = await readFnosGatewayStatus();
-    if (!mounted) return;
+    if (!mounted || !AppScope.of(context).loggedIn) return;
     setState(() {
       _fnosLoggedIn = st.loggedIn;
       if (st.username.isNotEmpty && _fnosUser.text.isEmpty) {
@@ -1215,7 +1245,10 @@ class _ServerAddressEditorState extends State<_ServerAddressEditor> {
       password: _fnosPass.text,
       otp: _fnosOtp.text.trim(),
     );
-    if (!mounted) return;
+    if (!mounted) {
+      clearMemoryFnosGateway();
+      return;
+    }
     if (r.ok) {
       setState(() {
         _fnosBusy = false;
@@ -1223,11 +1256,12 @@ class _ServerAddressEditorState extends State<_ServerAddressEditor> {
         _fnosPass.clear();
         _fnosOtp.clear();
         _fnosExpanded = false;
-        _fnosMessage = '飞牛通行证已获取，OpenRemote 界面与后台远程连接都会自动携带';
+        _fnosMessage = '飞牛账号已验证，请返回登录框完成登录后自动保存通行证';
         _fnosMessageOk = true;
       });
       await _check();
     } else {
+      clearMemoryFnosGateway();
       setState(() {
         _fnosBusy = false;
         _fnosExpanded = true;
@@ -1669,7 +1703,8 @@ class _LoginDialogState extends State<LoginDialog> {
 
     return ORDialog(
       width: 420,
-      showClose: false,
+      showClose: true,
+      closeTooltip: s.close,
       scrollBody: false,
       padding: EdgeInsets.zero,
       child: Stack(
@@ -1688,7 +1723,7 @@ class _LoginDialogState extends State<LoginDialog> {
           ),
           if (!gatewayMode)
             Positioned(
-              top: 0,
+              top: 48,
               right: 0,
               child: _CornerToggle(
                 icon: _qr ? AppIcons.keyboardAlt : ORIcons.qrCode,

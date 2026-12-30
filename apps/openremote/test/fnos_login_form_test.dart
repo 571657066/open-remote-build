@@ -374,4 +374,97 @@ void main() {
     await tester.pumpAndSettle();
     expect(_serverAddressField(), findsOneWidget);
   });
+
+  testWidgets('login dialog has a working top-right close button', (tester) async {
+    final requests = <Uri>[];
+    final fake = _routingClient(requests);
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    tester.view.physicalSize = const Size(1200, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(OpenRemoteApp(client: OpenRemoteClient(httpClient: fake)));
+    await tester.pumpAndSettle();
+    final rootContext = tester.element(find.byType(Navigator).first);
+    final s = S.of(rootContext);
+    await tester.runAsync(
+      () => AppScope.of(rootContext).setServer(_gateway, save: false),
+    );
+    await tester.pumpAndSettle();
+
+    Navigator.of(rootContext).push(
+      MaterialPageRoute<void>(builder: (_) => const LoginDialog()),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(LoginDialog), findsOneWidget);
+    expect(find.byTooltip(s.close), findsOneWidget);
+    await _tapAndFlush(tester, find.byTooltip(s.close));
+    expect(find.byType(LoginDialog), findsNothing);
+  });
+
+  testWidgets('unauthenticated login form does not prefill cached fnOS username', (
+    tester,
+  ) async {
+    // Even with a cached fnos-gateway.json on disk, an unauthenticated client
+    // must not prefill the fnOS account field.
+    SharedPreferences.setMockInitialValues({});
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    tester.view.physicalSize = const Size(1200, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final fake = _routingClient(<Uri>[]);
+    await tester.pumpWidget(OpenRemoteApp(client: OpenRemoteClient(httpClient: fake)));
+    await tester.pumpAndSettle();
+    final rootContext = tester.element(find.byType(Navigator).first);
+    final g = AppScope.of(rootContext);
+    await tester.runAsync(() => g.setServer(_gateway, save: false));
+    await tester.pumpAndSettle();
+
+    Navigator.of(rootContext).push(
+      MaterialPageRoute<void>(builder: (_) => const LoginDialog()),
+    );
+    await tester.pumpAndSettle();
+    expect(g.loggedIn, isFalse);
+    final user = tester.widget<EditableText>(
+      find.descendant(
+        of: find.byKey(const ValueKey('fnos-username')),
+        matching: find.byType(EditableText),
+      ),
+    );
+    expect(user.controller.text, isEmpty);
+    expect(find.textContaining('已缓存'), findsNothing);
+  });
+
+  testWidgets('unauthenticated startup does not load the LAN directory', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({
+      'lan.pairs.v1': [
+        jsonEncode({
+          'id': 'b' * 32,
+          'name': 'Stale PC',
+          'platform': 'windows',
+          'pin': 'd' * 64,
+        }),
+      ],
+    });
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    tester.view.physicalSize = const Size(1200, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final fake = _routingClient(<Uri>[]);
+    await tester.pumpWidget(OpenRemoteApp(client: OpenRemoteClient(httpClient: fake)));
+    await tester.pumpAndSettle();
+    final rootContext = tester.element(find.byType(Navigator).first);
+    final g = AppScope.of(rootContext);
+    expect(g.loggedIn, isFalse);
+    expect(g.lan.paired, isEmpty);
+    expect(g.devices, isEmpty);
+    expect(find.text('Stale PC'), findsNothing);
+  });
 }

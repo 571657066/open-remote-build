@@ -11,6 +11,12 @@ DateTime? _cachedMod;
 DateTime _lastRead = DateTime.fromMillisecondsSinceEpoch(0);
 Map<String, Object?>? _cachedMap;
 
+/// In-memory gateway credentials for an in-flight sign-in that has not yet
+/// been persisted. Takes precedence over the on-disk cache so the OpenRemote
+/// sign-in request carries the fresh cookie before any cache is written.
+Map<String, Object?>? _memoryEntry;
+void setMemoryGatewayEntry(Map<String, Object?>? entry) => _memoryEntry = entry;
+
 /// Resolves the shared fnos-gateway.json path written by `open-remote fnos-auth`.
 String fnosGatewayFilePath() {
   final env = Platform.environment['OPENREMOTE_GATEWAY_FILE'];
@@ -54,4 +60,9 @@ Map<String, Object?>? _readEntry() {
 }
 
 /// Returns the fnOS gateway Cookie header value for [uri], or '' when none applies.
-String gatewayCookieFor(Uri uri) => matchGatewayCookie(_readEntry(), uri);
+/// Prefers the in-memory entry of an uncommitted sign-in, falling back to disk.
+String gatewayCookieFor(Uri uri) {
+  final memory = matchGatewayCookie(_memoryEntry, uri);
+  if (memory.isNotEmpty) return memory;
+  return matchGatewayCookie(_readEntry(), uri);
+}

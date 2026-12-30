@@ -141,7 +141,9 @@ class LanDirectory with WidgetsBindingObserver {
     if (ready) _bridge?.send({'kind': 'occupancy', 'operation': usage});
   }
 
-  bool _closed = false, _foreground = true, _starting = false;
+  bool _closed = false, _foreground = true, _starting = false, _observing = false;
+  // Discovery/probing are gated on an explicit successful sign-in (start()).
+  bool _allowScan = false;
   int _epoch = 0;
   FilesProcess? _bridge;
   int port = 0;
@@ -149,7 +151,8 @@ class LanDirectory with WidgetsBindingObserver {
   nsd.Registration? _ad;
   Timer? _poll, _retry, _searchFeedback;
   StreamSubscription<bool>? _path;
-  late SharedPreferences _prefs;
+  // Null until start(): discovery stays fully inert before sign-in.
+  SharedPreferences? _prefs;
   late LocalDevice _device;
   bool get ready => origin.isNotEmpty;
   bool get active => _bridge != null;
@@ -175,8 +178,34 @@ class LanDirectory with WidgetsBindingObserver {
     ];
   }
 
+  /// Stops scanning and the local helper without closing the directory, so a
+  /// subsequent sign-in can call [start] again. Used on sign-out.
+  void pause() {
+    _allowScan = false;
+    _addressTimeout?.cancel();
+    _cancelPending();
+    _poll?.cancel();
+    _retry?.cancel();
+    _path?.cancel().ignore();
+    _path = null;
+    _bridge?.stop();
+    _bridge = null;
+    if (_observing) {
+      WidgetsBinding.instance.removeObserver(this);
+      _observing = false;
+    }
+    unawaited(_stopDiscovery());
+    // Drop in-memory device lists so an unauthenticated client shows nothing.
+    // The persisted lan.pairs.v1 store is untouched and reloads on next sign-in.
+    paired.clear();
+    seen.clear();
+    changed();
+  }
+
   Future<void> start(SharedPreferences prefs, LocalDevice d) async {
     if (_closed) return;
+    pause(); // Clear any listeners from a previous session before restarting.
+    _allowScan = true;
     _prefs = prefs;
     _device = d;
     _identity = LanIdentity(prefs, d.id, macOS: Platform.isMacOS);
@@ -200,6 +229,7 @@ class LanDirectory with WidgetsBindingObserver {
       }
     }
     WidgetsBinding.instance.addObserver(this);
+    _observing = true;
     _path = watchNetworkPath().listen((_) {
       for (final peer in paired.values) {
         peer.lastSeen = null;
@@ -581,7 +611,9 @@ class LanDirectory with WidgetsBindingObserver {
   }
 
   Future<void> _save() async {
-    if (!await _prefs.setStringList(_store, [
+    final prefs = _prefs;
+    if (prefs == null) return; // never started (pre sign-in): nothing to persist
+    if (!await prefs.setStringList(_store, [
           for (final p in paired.values) jsonEncode(p.saved),
         ]) &&
         !_closed) {
@@ -594,7 +626,7 @@ class LanDirectory with WidgetsBindingObserver {
     if (!ready) return;
     visible = value;
     _bridge?.send({'kind': 'visible', 'visible': value});
-    _prefs.setBool(_share, value).ignore();
+    _prefs?.setBool(_share, value).ignore();
     changed();
     unawaited(_discover());
   }
@@ -612,7 +644,7 @@ class LanDirectory with WidgetsBindingObserver {
   Future<void> _discover() async {
     final stop = _stopDiscovery();
     final epoch = _epoch;
-    bool current() => !_closed && _foreground && ready && _epoch == epoch;
+    bool current() => _allowScan && !_closed && _foreground && ready && _epoch == epoch;
     if (!current()) return stop;
     discoverFailed = false;
     // Allow a retry if the platform never acknowledges a discovery request.
@@ -715,7 +747,7 @@ class LanDirectory with WidgetsBindingObserver {
   }
 
   void _probe() {
-    if (!_foreground || _closed || !ready) return;
+    if (!_allowScan || !_foreground || _closed || !ready) return;
     final cutoff = DateTime.now().subtract(const Duration(seconds: 26));
     final expired = seen.values
         .where((p) => p.lastSeen == null || p.lastSeen!.isBefore(cutoff))
@@ -759,7 +791,10 @@ class LanDirectory with WidgetsBindingObserver {
     _poll?.cancel();
     _retry?.cancel();
     _path?.cancel().ignore();
-    WidgetsBinding.instance.removeObserver(this);
+    if (_observing) {
+      WidgetsBinding.instance.removeObserver(this);
+      _observing = false;
+    }
     unawaited(_stopDiscovery());
     _bridge?.stop();
     _bridge = null;

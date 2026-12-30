@@ -167,7 +167,8 @@ void main() {
     expect(revoked, [server]);
     expect(state.loggedIn, isFalse);
     expect(state.server, 'https://new.example.test');
-    expect(state.devices.single.id, peer.id);
+    // Signing out stops LAN discovery and drops in-memory devices.
+    expect(state.devices, isEmpty);
     expect(prefs.getString('connection.session'), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
@@ -188,18 +189,21 @@ void main() {
     expect(state.server, isEmpty);
     expect(state.connected, isFalse);
     expect(client.server, isNull);
-    expect(state.devices.single.id, peer.id);
-    expect(find.text('Offline PC'), findsOneWidget);
+    // The LAN directory stays unloaded before sign-in; what survives is the
+    // persisted pair store, reloaded on the next sign-in.
+    expect(state.devices, isEmpty);
+    expect(find.text('Offline PC'), findsNothing);
     expect(find.text('远程协助'), findsNothing);
     expect(prefs.getString('connection.server'), '');
+    expect(prefs.getStringList('lan.pairs.v1'), hasLength(1));
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpWidget(OpenRemoteApp(client: _DeviceClient()));
     await tester.pumpAndSettle();
     final restarted = AppScope.of(tester.element(find.byType(ORTabBar)));
     expect(restarted.server, isEmpty);
     expect(restarted.connected, isFalse);
-    expect(restarted.devices.single.id, peer.id);
-    expect(find.text('Offline PC'), findsOneWidget);
+    expect(restarted.devices, isEmpty);
+    expect(find.text('Offline PC'), findsNothing);
     await restarted.setServer(server);
     expect(restarted.server, server);
     expect(restarted.connected, isTrue);

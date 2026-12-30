@@ -3,3 +3,5 @@
 
 /// Web builds let the browser attach its own fnOS session cookie.
 String gatewayCookieFor(Uri uri) => '';
+
+void setMemoryGatewayEntry(Map<String, Object?>? entry) {}

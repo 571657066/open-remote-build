@@ -16,7 +16,7 @@ import (
 	"github.com/pepedd864/open-remote/internal/fnosgw"
 )
 
-// runFnosAuth implements `open-remote fnos-auth <login|status|logout>`.
+// runFnosAuth implements `open-remote fnos-auth <login|status|logout|save>`.
 // Credentials are accepted as a JSON object on stdin so passwords never
 // appear on the process command line:
 //
@@ -33,6 +33,7 @@ func runFnosAuth(ctx context.Context, args []string) error {
 	passFlag := fs.String("pass", "", "fnOS password (prefer stdin JSON)")
 	otpFlag := fs.String("otp", "", "fnOS two-factor verification code")
 	verifyFlag := fs.Bool("verify", false, "verify cached cookie against fnOS /app/token")
+	noSaveFlag := fs.Bool("no-save", false, "authenticate without writing fnos-gateway.json")
 	_ = fs.Parse(args)
 
 	var in struct {
@@ -80,17 +81,45 @@ func runFnosAuth(ctx context.Context, args []string) error {
 		}
 		lctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 		defer cancel()
-		e, err := fnosgw.Login(lctx, server, username, password, otp)
+		var e *fnosgw.Entry
+		var err error
+		if *noSaveFlag {
+			e, err = fnosgw.Authenticate(lctx, server, username, password, otp)
+		} else {
+			e, err = fnosgw.Login(lctx, server, username, password, otp)
+		}
 		if err != nil {
 			out(false, map[string]any{"error": err.Error()})
 			os.Exit(1)
 		}
-		out(true, map[string]any{
-			"origin":  e.Origin,
-			"server":  e.Server,
-			"cookie":  e.Cookie,
-			"savedTo": fnosgw.FilePath(),
-		})
+		extra := map[string]any{
+			"origin":   e.Origin,
+			"server":   e.Server,
+			"username": e.Username,
+			"password": e.Password,
+			"cookie":   e.Cookie,
+		}
+		if *noSaveFlag {
+			extra["saved"] = false
+		} else {
+			extra["savedTo"] = fnosgw.FilePath()
+		}
+		out(true, extra)
+		return nil
+
+	case "save":
+		// Persist an authenticated entry only after OpenRemote sign-in succeeds.
+		var entry fnosgw.Entry
+		data, err := io.ReadAll(io.LimitReader(os.Stdin, 64<<10))
+		if err != nil || json.Unmarshal(data, &entry) != nil || entry.Cookie == "" {
+			out(false, map[string]any{"error": "无效的飞牛通行证数据"})
+			os.Exit(1)
+		}
+		if err := fnosgw.Save(&entry); err != nil {
+			out(false, map[string]any{"error": err.Error()})
+			os.Exit(1)
+		}
+		out(true, map[string]any{"savedTo": fnosgw.FilePath()})
 		return nil
 
 	case "status":
@@ -141,6 +170,6 @@ func runFnosAuth(ctx context.Context, args []string) error {
 		return nil
 
 	default:
-		return fmt.Errorf("unknown fnos-auth subcommand %q (want login, status, logout)", sub)
+		return fmt.Errorf("unknown fnos-auth subcommand %q (want login, status, logout, save)", sub)
 	}
 }

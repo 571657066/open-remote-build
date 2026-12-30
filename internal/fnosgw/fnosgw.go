@@ -512,7 +512,11 @@ func verifyGatewayCookie(ctx context.Context, rootOrigin, cookie string) error {
 // the resulting cookie pair and saves it to the shared user cache file.
 // serverOrOrigin may be either the fnOS root origin or the OpenRemote gateway
 // base URL (e.g. https://enheng.shenzhuo.vip/app/openremote).
-func Login(ctx context.Context, serverOrOrigin, username, password, otpCode string) (*Entry, error) {
+// Authenticate verifies the fnOS account and exchanges the ticket for a gateway
+// cookie, returning the entry without writing it to disk. Callers persist via
+// Save only after the OpenRemote sign-in succeeds, so a failed login never
+// caches credentials.
+func Authenticate(ctx context.Context, serverOrOrigin, username, password, otpCode string) (*Entry, error) {
 	serverNorm, err := normalizeServerURL(serverOrOrigin)
 	if err != nil {
 		return nil, err
@@ -636,13 +640,22 @@ func Login(ctx context.Context, serverOrOrigin, username, password, otpCode stri
 		return nil, err
 	}
 
-	entry := &Entry{
+	return &Entry{
 		Origin:    rootOrigin,
 		Server:    serverNorm,
 		Username:  username,
 		Password:  password,
 		Cookie:    cookie,
 		UpdatedAt: time.Now().Unix(),
+	}, nil
+}
+
+// Login authenticates and immediately persists the entry. Kept for callers that
+// intentionally cache the gateway cookie without a separate OpenRemote sign-in.
+func Login(ctx context.Context, serverOrOrigin, username, password, otpCode string) (*Entry, error) {
+	entry, err := Authenticate(ctx, serverOrOrigin, username, password, otpCode)
+	if err != nil {
+		return nil, err
 	}
 	if err := Save(entry); err != nil {
 		return nil, fmt.Errorf("保存飞牛通行证缓存失败：%w", err)

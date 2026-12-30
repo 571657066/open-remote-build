@@ -62,7 +62,7 @@ extension LanState on AppState {
           ));
 
   void _startLan(SharedPreferences prefs) {
-    if (!supportsLan || _disposed || _quitting) return;
+    if (!supportsLan || !loggedIn || _disposed || _quitting) return;
     lan.prepare = (role, id) => unawaited(_prepareLan(role, id));
     lan.serve = _serveLan;
     lan.disconnected = _stopLanWorkers;
