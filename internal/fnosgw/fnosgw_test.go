@@ -12,6 +12,7 @@ import (
 	"encoding/pem"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -138,6 +139,48 @@ func TestLoginAndCookieFor(t *testing.T) {
 	}
 	if _, err := Login(context.Background(), serverBase, "admin", "wrong", ""); err == nil || !strings.Contains(err.Error(), "飞牛账号或密码错误") {
 		t.Fatalf("expected Chinese password error, got %v", err)
+	}
+}
+
+func TestSaveOmitsEmptyPasswordAndRefreshFails(t *testing.T) {
+	tmp := t.TempDir()
+	p := filepath.Join(tmp, "fnos-gateway.json")
+	t.Setenv("OPENREMOTE_GATEWAY_FILE", p)
+	cache.Lock()
+	cache.has = false
+	cache.Unlock()
+
+	entry := &Entry{
+		Origin:   "https://nas.example.com",
+		Server:   "https://nas.example.com/app/openremote",
+		Username: "admin",
+		Password: "",
+		Cookie:   "fnwg_token=wg-abc; ost=ost-def",
+	}
+	if err := Save(entry); err != nil {
+		t.Fatalf("Save failed: %v", err)
+	}
+	raw, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(raw, &m); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := m["password"]; ok {
+		t.Fatalf("file must not contain a password key: %s", string(raw))
+	}
+	loaded, err := Load()
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+	if loaded.Password != "" || loaded.Username != "admin" {
+		t.Fatalf("unexpected loaded entry: %+v", loaded)
+	}
+	if _, err := RefreshForServer(context.Background(), entry.Server+"/api/host"); err == nil ||
+		!strings.Contains(err.Error(), "没有已保存的飞牛账号密码") {
+		t.Fatalf("expected missing-password refresh error, got %v", err)
 	}
 }
 

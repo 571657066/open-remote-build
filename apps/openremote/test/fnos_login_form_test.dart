@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart' show MockClient;
 import 'package:material_ui/material_ui.dart';
+import 'package:openremote_app/fnos_gateway.dart';
 import 'package:openremote_app/main.dart';
 import 'package:openremote_app/pages/login.dart';
 import 'package:openremote_app/state.dart';
@@ -41,11 +42,93 @@ MockClient _routingClient(
   });
 }
 
+/// In-memory stand-in for %APPDATA%\OpenRemote\fnos-gateway.json so tests
+/// never read or write the developer's real cached credentials.
+class _FakeGatewayStore {
+  _FakeGatewayStore({Map<String, Object?>? entry})
+      : entry = entry == null ? null : Map<String, Object?>.from(entry);
+  Map<String, Object?>? entry;
+  final saved = <Map<String, Object?>>[];
+
+  Future<Map<String, Object?>?> read() async {
+    final current = entry;
+    return current == null ? null : Map<String, Object?>.from(current);
+  }
+
+  Future<bool> save(Map<String, Object?> value) async {
+    saved.add(Map<String, Object?>.from(value));
+    entry = Map<String, Object?>.from(value);
+    return true;
+  }
+}
+
+_FakeGatewayStore? _gatewayStore;
+
+void _installGatewayHooks({
+  _FakeGatewayStore? store,
+  Future<FnosGatewayLoginResult> Function({
+    required String server,
+    required String username,
+    required String password,
+    String otp,
+    bool save,
+  })? login,
+}) {
+  _gatewayStore = store ?? _FakeGatewayStore();
+  fnosGatewayTestHooks.status = () => _gatewayStore!.read();
+  fnosGatewayTestHooks.login = login;
+  fnosGatewayTestHooks.save = (entry) => _gatewayStore!.save(entry);
+}
+
+FnosGatewayLoginResult _fnosLoginResult(String password) =>
+    FnosGatewayLoginResult(
+      true,
+      '',
+      {
+        'origin': 'https://enheng.shenzhuo.vip',
+        'server': _gateway,
+        'username': 'cached-user',
+        'password': password,
+        'cookie': 'fnwg_token=valid; ost=valid',
+      },
+    );
+
+MockClient _fnosSignInClient(List<Uri> requests) => MockClient((request) async {
+      requests.add(request.url);
+      if (request.url.path.endsWith('/api/accounts/fnos-login')) {
+        final expires = DateTime.now().millisecondsSinceEpoch ~/ 1000 + 3600;
+        return http.Response(
+          jsonEncode({
+            'user': 'fnos-1000@fnos.local',
+            'token': 'a' * 64,
+            'expires': expires,
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      if (request.url.path.endsWith('/healthz')) return http.Response('ok', 200);
+      return http.Response(
+        jsonEncode({'serverVersion': '2.1.3', 'minClientVersion': '1.0.0'}),
+        200,
+        headers: {'content-type': 'application/json'},
+      );
+    });
+
 Future<AppState> _pumpLogin(
   WidgetTester tester,
   http.Client fake, {
   String server = _gateway,
+  _FakeGatewayStore? store,
+  Future<FnosGatewayLoginResult> Function({
+    required String server,
+    required String username,
+    required String password,
+    String otp,
+    bool save,
+  })? loginHook,
 }) async {
+  _installGatewayHooks(store: store, login: loginHook);
   SharedPreferences.setMockInitialValues({});
   debugDefaultTargetPlatformOverride = TargetPlatform.windows;
   addTearDown(() => debugDefaultTargetPlatformOverride = null);
@@ -85,6 +168,44 @@ Future<void> _setServerAddress(WidgetTester tester, String value) async {
   await tester.pumpAndSettle();
 }
 
+String _fieldText(WidgetTester tester, String key) => tester
+    .widget<EditableText>(
+      find.descendant(
+        of: find.byKey(ValueKey(key)),
+        matching: find.byType(EditableText),
+      ),
+    )
+    .controller
+    .text;
+
+String _fnosUsernameText(WidgetTester tester) => _fieldText(tester, 'fnos-username');
+
+String _fnosPasswordText(WidgetTester tester) => _fieldText(tester, 'fnos-password');
+
+ORPressable _loginButton(WidgetTester tester) => tester.widget<ORPressable>(
+      find.ancestor(
+        of: find.text(S.of(tester.element(find.byType(LoginForm))).login),
+        matching: find.byType(ORPressable),
+      ),
+    );
+
+Finder _rememberRow() => find.byKey(const ValueKey('fnos-remember-password'));
+
+bool _rememberChecked(WidgetTester tester) => tester.widget<Checkbox>(
+      find.descendant(
+        of: _rememberRow(),
+        matching: find.byType(Checkbox),
+      ),
+    ).value ?? false;
+
+Map<String, Object?> _cachedEntry({String password = ''}) => {
+      'origin': 'https://enheng.shenzhuo.vip',
+      'server': _gateway,
+      'username': 'cached-user',
+      if (password.isNotEmpty) 'password': password,
+      'cookie': 'fnwg_token=stale',
+    };
+
 /// Flushes async work triggered by a tap, then settles animations. Login
 /// buttons show a repeating ORLoading spinner while busy, so pumpAndSettle
 /// must not be called until the async work has completed.
@@ -97,6 +218,14 @@ Future<void> _tapAndFlush(WidgetTester tester, Finder finder) async {
 }
 
 void main() {
+  setUp(() => _installGatewayHooks());
+  tearDown(() {
+    fnosGatewayTestHooks.status = null;
+    fnosGatewayTestHooks.login = null;
+    fnosGatewayTestHooks.save = null;
+    _gatewayStore = null;
+  });
+
   test('isFnosGatewayServerAddress matches only /app/ paths', () {
     expect(isFnosGatewayServerAddress('https://enheng.shenzhuo.vip/app/openremote'), isTrue);
     expect(isFnosGatewayServerAddress('https://enheng66.fnos.net/app/openremote/'), isTrue);
@@ -403,11 +532,19 @@ void main() {
     expect(find.byType(LoginDialog), findsNothing);
   });
 
-  testWidgets('unauthenticated login form does not prefill cached fnOS username', (
+  testWidgets('unauthenticated login form prefills cached fnOS username without password', (
     tester,
   ) async {
-    // Even with a cached fnos-gateway.json on disk, an unauthenticated client
-    // must not prefill the fnOS account field.
+    // A cached fnos-gateway.json means a previous sign-in, so the account is
+    // echoed even while the current OpenRemote session is signed out.
+    _installGatewayHooks(
+      store: _FakeGatewayStore(entry: {
+        'origin': 'https://enheng.shenzhuo.vip',
+        'server': _gateway,
+        'username': 'cached-user',
+        'cookie': 'fnwg_token=stale',
+      }),
+    );
     SharedPreferences.setMockInitialValues({});
     debugDefaultTargetPlatformOverride = TargetPlatform.windows;
     addTearDown(() => debugDefaultTargetPlatformOverride = null);
@@ -428,14 +565,57 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(g.loggedIn, isFalse);
-    final user = tester.widget<EditableText>(
-      find.descendant(
-        of: find.byKey(const ValueKey('fnos-username')),
-        matching: find.byType(EditableText),
-      ),
-    );
-    expect(user.controller.text, isEmpty);
+    expect(_fnosUsernameText(tester), 'cached-user');
+    expect(_fnosPasswordText(tester), isEmpty);
+    expect(_loginButton(tester).onTap, isNull);
     expect(find.textContaining('已缓存'), findsNothing);
+  });
+
+  testWidgets('first launch with no cache leaves all gateway fields empty', (tester) async {
+    final requests = <Uri>[];
+    final g = await _pumpLogin(tester, _routingClient(requests), server: '');
+    expect(_serverAddressText(tester), isEmpty);
+
+    await tester.runAsync(() => g.setServer(_gateway, save: false));
+    await tester.pumpAndSettle();
+    expect(_serverAddressText(tester), _gateway);
+    expect(_fnosUsernameText(tester), isEmpty);
+    expect(_fnosPasswordText(tester), isEmpty);
+    expect(_loginButton(tester).onTap, isNull);
+    expect(requests, isEmpty);
+  });
+
+  testWidgets('signed-out login form echoes cached server and username but not password', (
+    tester,
+  ) async {
+    final requests = <Uri>[];
+    final store = _FakeGatewayStore(entry: {
+      'origin': 'https://enheng.shenzhuo.vip',
+      'server': _gateway,
+      'username': 'cached-user',
+      'cookie': 'fnwg_token=stale',
+    });
+    final g = await _pumpLogin(tester, _routingClient(requests), store: store);
+    expect(g.loggedIn, isFalse);
+    expect(_serverAddressText(tester), _gateway);
+    expect(_fnosUsernameText(tester), 'cached-user');
+    expect(_fnosPasswordText(tester), isEmpty);
+    expect(_loginButton(tester).onTap, isNull);
+  });
+
+  testWidgets('cached credentials for another server are not echoed', (tester) async {
+    final requests = <Uri>[];
+    final store = _FakeGatewayStore(entry: {
+      'origin': 'https://enheng66.fnos.net',
+      'server': _gateway2,
+      'username': 'other-nas-user',
+      'cookie': 'fnwg_token=stale',
+    });
+    await _pumpLogin(tester, _routingClient(requests), store: store);
+    expect(_serverAddressText(tester), _gateway);
+    expect(_fnosUsernameText(tester), isEmpty);
+    expect(_fnosPasswordText(tester), isEmpty);
+    expect(_loginButton(tester).onTap, isNull);
   });
 
   testWidgets('unauthenticated startup does not load the LAN directory', (
@@ -466,5 +646,144 @@ void main() {
     expect(g.lan.paired, isEmpty);
     expect(g.devices, isEmpty);
     expect(find.text('Stale PC'), findsNothing);
+  });
+
+  testWidgets('remember password checkbox defaults off and reflects cached password', (
+    tester,
+  ) async {
+    final requests = <Uri>[];
+    await _pumpLogin(tester, _routingClient(requests));
+    expect(_rememberRow(), findsOneWidget);
+    expect(find.text('记住密码'), findsOneWidget);
+    expect(_rememberChecked(tester), isFalse);
+
+    // Classic email form has no remember-password checkbox.
+    await _pumpLogin(tester, _routingClient(requests), server: _relay);
+    expect(_rememberRow(), findsNothing);
+    expect(find.text('记住密码'), findsNothing);
+  });
+
+  testWidgets('cached password checks the box and refills the password field', (
+    tester,
+  ) async {
+    final requests = <Uri>[];
+    final store = _FakeGatewayStore(entry: _cachedEntry(password: 'cached-pass'));
+    await _pumpLogin(tester, _routingClient(requests), store: store);
+    expect(_fnosUsernameText(tester), 'cached-user');
+    expect(_fnosPasswordText(tester), 'cached-pass');
+    expect(_rememberChecked(tester), isTrue);
+    expect(_loginButton(tester).onTap, isNotNull);
+  });
+
+  testWidgets('unchecking remember password erases cached password and prefilled field', (
+    tester,
+  ) async {
+    final requests = <Uri>[];
+    final store = _FakeGatewayStore(entry: _cachedEntry(password: 'cached-pass'));
+    await _pumpLogin(tester, _routingClient(requests), store: store);
+    expect(store.entry!['password'], 'cached-pass');
+
+    await _tapAndFlush(tester, _rememberRow());
+    expect(_rememberChecked(tester), isFalse);
+    expect(_fnosPasswordText(tester), isEmpty);
+    expect(store.entry!['password'], isEmpty);
+    expect(store.saved.last['password'], isEmpty);
+    expect(_loginButton(tester).onTap, isNull);
+  });
+
+  testWidgets('unchecking remember password keeps manually typed password', (
+    tester,
+  ) async {
+    final requests = <Uri>[];
+    final store = _FakeGatewayStore(entry: _cachedEntry(password: 'cached-pass'));
+    await _pumpLogin(tester, _routingClient(requests), store: store);
+    await tester.enterText(find.byKey(const ValueKey('fnos-password')), 'typed-pass');
+    await tester.pump();
+
+    await _tapAndFlush(tester, _rememberRow());
+    expect(_rememberChecked(tester), isFalse);
+    expect(_fnosPasswordText(tester), 'typed-pass');
+    expect(store.entry!['password'], isEmpty);
+  });
+
+  test('fnosEntryToPersist clears password unless rememberPassword is true', () {
+    final entry = {
+      'origin': 'https://enheng.shenzhuo.vip',
+      'server': _gateway,
+      'username': 'cached-user',
+      'password': 'typed-pass',
+      'cookie': 'fnwg_token=valid',
+    };
+    expect(
+      fnosEntryToPersist(entry, rememberPassword: false)['password'],
+      isEmpty,
+    );
+    expect(
+      fnosEntryToPersist(entry, rememberPassword: true)['password'],
+      'typed-pass',
+    );
+    expect(entry['password'], 'typed-pass');
+  });
+
+  testWidgets('checked login persists password and refills it on next form', (
+    tester,
+  ) async {
+    final requests = <Uri>[];
+    final store = _FakeGatewayStore();
+    await _pumpLogin(
+      tester,
+      _fnosSignInClient(requests),
+      store: store,
+      loginHook: ({required server, required username, required password, otp = '', save = false}) async =>
+          _fnosLoginResult(password),
+    );
+    await tester.enterText(find.byKey(const ValueKey('fnos-username')), 'cached-user');
+    await tester.enterText(find.byKey(const ValueKey('fnos-password')), 'typed-pass');
+    await tester.pump();
+    await _tapAndFlush(tester, _rememberRow());
+    expect(_rememberChecked(tester), isTrue);
+    await _tapAndFlush(tester, find.text(S.of(tester.element(find.byType(LoginForm))).login));
+
+    expect(store.saved, hasLength(1));
+    expect(store.saved.last['password'], 'typed-pass');
+    expect(store.entry!['password'], 'typed-pass');
+    expect(
+      requests.any((u) => u.path.endsWith('/api/accounts/fnos-login')),
+      isTrue,
+    );
+
+    // Reopen the login form for the same server: password is refilled and
+    // login works without retyping the password.
+    await _pumpLogin(
+      tester,
+      _fnosSignInClient(requests),
+      store: store,
+      loginHook: ({required server, required username, required password, otp = '', save = false}) async =>
+          _fnosLoginResult(password),
+    );
+    expect(_rememberChecked(tester), isTrue);
+    expect(_fnosPasswordText(tester), 'typed-pass');
+    await _tapAndFlush(tester, find.text(S.of(tester.element(find.byType(LoginForm))).login));
+    expect(store.saved.last['password'], 'typed-pass');
+  });
+
+  testWidgets('unchecked login persists no password', (tester) async {
+    final requests = <Uri>[];
+    final store = _FakeGatewayStore();
+    await _pumpLogin(
+      tester,
+      _fnosSignInClient(requests),
+      store: store,
+      loginHook: ({required server, required username, required password, otp = '', save = false}) async =>
+          _fnosLoginResult(password),
+    );
+    expect(_rememberChecked(tester), isFalse);
+    await tester.enterText(find.byKey(const ValueKey('fnos-username')), 'cached-user');
+    await tester.enterText(find.byKey(const ValueKey('fnos-password')), 'typed-pass');
+    await tester.pump();
+    await _tapAndFlush(tester, find.text(S.of(tester.element(find.byType(LoginForm))).login));
+    expect(store.saved, hasLength(1));
+    expect(store.saved.last['password'], isEmpty);
+    expect(store.entry!['password'], isEmpty);
   });
 }

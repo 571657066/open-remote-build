@@ -126,6 +126,8 @@ class _LoginFormState extends State<LoginForm> {
   bool _fnosLoggedIn = false;
   String _fnosLoggedUser = '';
   bool _fnosNeedOtp = false;
+  bool _rememberFnosPass = false;
+  bool _fnosPassPrefilled = false;
   late _LoginMode _mode = widget.accountEmail == null ? _LoginMode.signIn : _LoginMode.reset;
   bool _busy = false;
   bool _showServerRecovery = false;
@@ -148,6 +150,8 @@ class _LoginFormState extends State<LoginForm> {
       _fnosPrefilled = false;
       _fnosLoggedIn = false;
       _fnosNeedOtp = false;
+      _rememberFnosPass = false;
+      _fnosPassPrefilled = false;
       _cooldownTimer?.cancel();
       _cooldownTimer = null;
       _cooldowns.clear();
@@ -163,16 +167,24 @@ class _LoginFormState extends State<LoginForm> {
   }
 
   Future<void> _loadFnosPrefill() async {
-    // Never prefill fnOS credentials before a successful OpenRemote sign-in.
-    if (!AppScope.of(context).loggedIn) return;
     final st = await readFnosGatewayStatus();
-    if (!mounted || !AppScope.of(context).loggedIn) return;
-    final currentServer = AppScope.of(context).server;
+    if (!mounted) return;
+    final g = AppScope.of(context);
+    final currentServer = g.server;
+    final matches = st.username.isNotEmpty &&
+        _sameGatewayEndpoint(st.server, currentServer);
     setState(() {
-      _fnosLoggedIn = st.loggedIn && _sameGatewayEndpoint(st.server, currentServer);
+      // Cookie direct login still requires an active OpenRemote session;
+      // cached credentials echo the account only, never bypass the password.
+      _fnosLoggedIn = g.loggedIn && st.loggedIn && matches;
       _fnosLoggedUser = st.username;
-      if (_fnosUser.text.isEmpty && st.username.isNotEmpty) {
-        _fnosUser.text = st.username;
+      if (matches) {
+        if (_fnosUser.text.isEmpty) _fnosUser.text = st.username;
+        _rememberFnosPass = st.password.isNotEmpty;
+        if (_rememberFnosPass && _fnosPass.text.isEmpty) {
+          _fnosPass.text = st.password;
+          _fnosPassPrefilled = true;
+        }
       }
     });
   }
@@ -517,7 +529,10 @@ class _LoginFormState extends State<LoginForm> {
       }
       // Cache fnOS credentials only after OpenRemote sign-in succeeds.
       if (freshEntry != null) {
-        await saveFnosGateway(freshEntry);
+        await saveFnosGateway(
+          freshEntry,
+          rememberPassword: _rememberFnosPass,
+        );
       }
       _fnosPass.clear();
       _fnosOtp.clear();
@@ -543,6 +558,17 @@ class _LoginFormState extends State<LoginForm> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  Future<void> _toggleRememberFnosPass(bool next) async {
+    setState(() {
+      _rememberFnosPass = next;
+      if (!next && _fnosPassPrefilled) {
+        _fnosPass.clear();
+        _fnosPassPrefilled = false;
+      }
+    });
+    if (!next) await forgetFnosGatewayPassword();
   }
 
   Widget _buildFnosLogin(BuildContext context, AppState g) {
@@ -571,7 +597,10 @@ class _LoginFormState extends State<LoginForm> {
           placeholder: '飞牛密码',
           controller: _fnosPass,
           obscure: true,
-          onChanged: (_) => setState(() => _error = null),
+          onChanged: (_) => setState(() {
+            _error = null;
+            _fnosPassPrefilled = false;
+          }),
           textInputAction: _fnosNeedOtp ? TextInputAction.next : TextInputAction.done,
           onSubmitted: _fnosNeedOtp ? null : (_) => _submitFnos(),
         ),
@@ -589,6 +618,27 @@ class _LoginFormState extends State<LoginForm> {
             textInputAction: TextInputAction.done,
             onSubmitted: (_) => _submitFnos(),
           ),
+        ORPressable(
+          key: const ValueKey('fnos-remember-password'),
+          semanticLabel: '记住密码',
+          onTap: () => _toggleRememberFnosPass(!_rememberFnosPass),
+          builder: (context, _) => Row(
+            children: [
+              SizedBox(
+                width: 24,
+                height: 24,
+                child: ORCheckbox(
+                  value: _rememberFnosPass,
+                  onChanged: _toggleRememberFnosPass,
+                ),
+              ),
+              const SizedBox(width: ORSpace.sm),
+              Expanded(
+                child: Text('记住密码', style: t.label),
+              ),
+            ],
+          ),
+        ),
         AnimatedSize(
           duration: ORMotion.fast,
           child: _error != null

@@ -5,15 +5,42 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:openremote_client/openremote_client.dart' as client;
 import 'package:openremote_native/openremote_native.dart';
 
+/// Overrides for gateway I/O used only by tests. Production never sets these.
+/// The stub build exposes the identical API so widget tests run on all targets.
+@visibleForTesting
+class FnosGatewayTestHooks {
+  /// Reads the cached entry as a raw JSON map, or null when there is no cache.
+  Future<Map<String, Object?>?> Function()? status;
+  Future<FnosGatewayLoginResult> Function({
+    required String server,
+    required String username,
+    required String password,
+    String otp,
+    bool save,
+  })? login;
+  Future<bool> Function(Map<String, Object?> entry)? save;
+}
+
+@visibleForTesting
+final fnosGatewayTestHooks = FnosGatewayTestHooks();
+
 class FnosGatewayStatus {
-  const FnosGatewayStatus({this.loggedIn = false, this.username = '', this.server = '', this.origin = ''});
+  const FnosGatewayStatus({
+    this.loggedIn = false,
+    this.username = '',
+    this.server = '',
+    this.origin = '',
+    this.password = '',
+  });
   final bool loggedIn;
   final String username;
   final String server;
   final String origin;
+  final String password;
 }
 
 class FnosGatewayLoginResult {
@@ -46,24 +73,33 @@ String _filePath() {
   return '$base${Platform.pathSeparator}OpenRemote${Platform.pathSeparator}fnos-gateway.json';
 }
 
-Future<FnosGatewayStatus> readFnosGatewayStatus() async {
+Future<Map<String, Object?>?> _readRawEntry() async {
+  final hook = fnosGatewayTestHooks.status;
+  if (hook != null) return await hook();
   try {
     final p = _filePath();
-    if (p.isEmpty) return const FnosGatewayStatus();
+    if (p.isEmpty) return null;
     final f = File(p);
-    if (!f.existsSync()) return const FnosGatewayStatus();
+    if (!f.existsSync()) return null;
     final m = jsonDecode(await f.readAsString());
-    if (m is! Map) return const FnosGatewayStatus();
-    final cookie = (m['cookie'] as String?) ?? '';
-    return FnosGatewayStatus(
-      loggedIn: cookie.isNotEmpty,
-      username: (m['username'] as String?) ?? '',
-      server: (m['server'] as String?) ?? '',
-      origin: (m['origin'] as String?) ?? '',
-    );
+    if (m is! Map) return null;
+    return m.cast<String, Object?>();
   } catch (_) {
-    return const FnosGatewayStatus();
+    return null;
   }
+}
+
+Future<FnosGatewayStatus> readFnosGatewayStatus() async {
+  final m = await _readRawEntry();
+  if (m == null) return const FnosGatewayStatus();
+  final cookie = (m['cookie'] as String?) ?? '';
+  return FnosGatewayStatus(
+    loggedIn: cookie.isNotEmpty,
+    username: (m['username'] as String?) ?? '',
+    server: (m['server'] as String?) ?? '',
+    origin: (m['origin'] as String?) ?? '',
+    password: (m['password'] as String?) ?? '',
+  );
 }
 
 /// Authenticates against the fnOS gateway without caching to disk by default.
@@ -77,6 +113,16 @@ Future<FnosGatewayLoginResult> loginFnosGateway({
   String otp = '',
   bool save = false,
 }) async {
+  final hook = fnosGatewayTestHooks.login;
+  if (hook != null) {
+    return await hook(
+      server: server,
+      username: username,
+      password: password,
+      otp: otp,
+      save: save,
+    );
+  }
   final helper = await OpenRemoteNative.helperInfo();
   if (helper == null) {
     return const FnosGatewayLoginResult(false, '未找到本目录下的 open-remote.exe 组件，请完整解压客户端包');
@@ -203,13 +249,9 @@ Future<bool> refreshFnosGatewaySilently(Uri uri) async {
   return completer.future;
 }
 
-/// Persists the authenticated entry to disk. Call only after the OpenRemote
-/// sign-in succeeds so a failed attempt never caches fnOS credentials.
-Future<bool> saveFnosGateway(FnosGatewayLoginResult result) async {
-  final entry = result.entry;
-  if (!result.ok || entry == null || (entry['cookie'] as String? ?? '').isEmpty) {
-    return false;
-  }
+Future<bool> _persistEntry(Map<String, Object?> entry) async {
+  final hook = fnosGatewayTestHooks.save;
+  if (hook != null) return await hook(Map<String, Object?>.from(entry));
   final helper = await OpenRemoteNative.helperInfo();
   if (helper == null) return false;
   Process? process;
@@ -222,14 +264,57 @@ Future<bool> saveFnosGateway(FnosGatewayLoginResult result) async {
     process.stdin.writeln(jsonEncode(entry));
     await process.stdin.close();
     final code = await process.exitCode.timeout(const Duration(seconds: 20));
-    if (code != 0) return false;
-    client.setMemoryGatewayEntry(null);
-    return true;
+    return code == 0;
   } on TimeoutException {
     process?.kill();
     return false;
   } catch (_) {
     process?.kill();
+    return false;
+  }
+}
+
+/// Pure persistence policy: an empty password is omitted by
+/// `fnosgw.Entry.Password` (omitempty), so clearing it removes the plaintext
+/// password from fnos-gateway.json while keeping the rest of the entry intact.
+Map<String, Object?> fnosEntryToPersist(
+  Map<String, Object?> entry, {
+  required bool rememberPassword,
+}) {
+  final out = Map<String, Object?>.from(entry);
+  if (!rememberPassword) out['password'] = '';
+  return out;
+}
+
+/// Persists the authenticated entry to disk. Call only after the OpenRemote
+/// sign-in succeeds so a failed attempt never caches fnOS credentials.
+Future<bool> saveFnosGateway(
+  FnosGatewayLoginResult result, {
+  required bool rememberPassword,
+}) async {
+  final entry = result.entry;
+  if (!result.ok || entry == null || (entry['cookie'] as String? ?? '').isEmpty) {
+    return false;
+  }
+  final saved = await _persistEntry(
+    fnosEntryToPersist(entry, rememberPassword: rememberPassword),
+  );
+  if (saved) client.setMemoryGatewayEntry(null);
+  return saved;
+}
+
+/// Immediately removes a cached plaintext password while keeping the cached
+/// cookie and account. Returns false when there is no cache, no password or no
+/// helper available; never throws.
+Future<bool> forgetFnosGatewayPassword() async {
+  try {
+    final raw = await _readRawEntry();
+    if (raw == null || (raw['password'] as String? ?? '').isEmpty) return false;
+    if ((raw['cookie'] as String? ?? '').isEmpty) return false;
+    return await _persistEntry(
+      fnosEntryToPersist(raw, rememberPassword: false),
+    );
+  } catch (_) {
     return false;
   }
 }
