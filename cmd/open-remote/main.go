@@ -56,6 +56,7 @@ const mainUsage = `usage: open-remote <command> [args]
 commands:
   ctl                control the running OpenRemote desktop app
   signal             run the signaling, account, and admin web server
+  nas                run the all-in-one NAS server (TURN + signaling, pure TCP/WS)
   relay              run the built-in TURN/STUN relay server
   generate-secret    generate a random secret for TURN_SECRET / HOST_KEY
   host               run or manage the Linux X11 host daemon
@@ -127,6 +128,8 @@ func main() {
 	case "-h", "--help", "help":
 		if len(args) > 0 && args[0] == "ctl" {
 			fmt.Println(ctlUsage)
+		} else if len(args) > 0 && args[0] == "nas" {
+			fmt.Print(nasUsage)
 		} else {
 			fmt.Println(mainUsage)
 		}
@@ -158,6 +161,8 @@ func main() {
 		err = appupdate.Run(ctx, args, os.Stdout)
 	case "signal":
 		err = serve(ctx, args)
+	case "nas":
+		err = runNAS(ctx, args)
 	case "relay":
 		err = relay(ctx, args)
 	case "agent":
@@ -224,7 +229,48 @@ func main() {
 	}
 }
 
+// signalOptions holds every setting used by the signal server runtime. Both
+// the standalone "signal" subcommand and the all-in-one "nas" subcommand
+// populate it and share runSignalServer so launcher-compatible behavior is
+// defined in one place.
+type signalOptions struct {
+	Listen         string
+	AuditDays      int
+	TrustedProxyIP string
+	MailLogCodes   bool
+	PathPrefix     string
+	UnixListen     string
+	StatusPage     bool
+	StatusSettings string
+	MaxAccounts    int
+	MaxConnections int
+	AccountDir     string
+	UpdatesDir     string
+	FlutterWebDir  string
+	STUN           string
+	TURN           string
+	TURNTCP        string
+	TurnWSTunnel   bool
+	TurnWSTarget   string
+	StatsURL       string
+	RelayOnly      bool
+	NoRelay        bool
+	RelayKbps      int
+	MaxSession     time.Duration
+	Compatibility  signal.Compatibility
+	HostKey        string
+	TurnSecret     string
+}
+
 func serve(ctx context.Context, args []string) error {
+	opts, err := parseSignalOptions(args)
+	if err != nil {
+		return err
+	}
+	return runSignalServer(ctx, opts)
+}
+
+func parseSignalOptions(args []string) (signalOptions, error) {
 	flags := flag.NewFlagSet("signal", flag.ExitOnError)
 	listen := flags.String("listen", "127.0.0.1:8080", "HTTP listen address")
 	auditDays := flags.Int("audit-retention-days", signal.DefaultAuditDays, "days of audit events to retain")
@@ -256,133 +302,186 @@ func serve(ctx context.Context, args []string) error {
 	relayKbps := flags.Int("relay-video-kbps", 0, "optional administrator safety limit for TURN video (kbps, 0 disables this override)")
 	maxSession := flags.Duration("max-session", 4*time.Hour, "maximum connected session time (up to 24h)")
 	flags.Parse(args)
-	compatibility := signal.Compatibility{
-		ServerVersion: *serverVersion, MinimumController: *minController, MinimumHost: *minHost,
-		ForceHostUpdate: *forceUpdate,
+	opts := signalOptions{
+		Listen:         *listen,
+		AuditDays:      *auditDays,
+		TrustedProxyIP: *proxyIP,
+		MailLogCodes:   *mailLogCodes,
+		PathPrefix:     *pathPrefix,
+		UnixListen:     *unixListen,
+		StatusPage:     *statusPage,
+		StatusSettings: *statusSettings,
+		MaxAccounts:    *maxAccounts,
+		MaxConnections: *maxConnections,
+		AccountDir:     *accountDir,
+		UpdatesDir:     *updatesDir,
+		FlutterWebDir:  *flutterWebDir,
+		STUN:           *stun,
+		TURN:           *turn,
+		TURNTCP:        *turnTCP,
+		TurnWSTunnel:   *turnWSTunnel,
+		TurnWSTarget:   *turnWSTarget,
+		StatsURL:       *statsURL,
+		RelayOnly:      *relayOnly,
+		NoRelay:        *noRelay,
+		RelayKbps:      *relayKbps,
+		MaxSession:     *maxSession,
+		Compatibility: signal.Compatibility{
+			ServerVersion: *serverVersion, MinimumController: *minController, MinimumHost: *minHost,
+			ForceHostUpdate: *forceUpdate,
+		},
+		HostKey:    appenv.Get("HOST_KEY"),
+		TurnSecret: appenv.Get("TURN_SECRET"),
 	}
-	if err := compatibility.Validate(); err != nil {
+	if err := validateSignalOptions(opts); err != nil {
+		return signalOptions{}, err
+	}
+	return opts, nil
+}
+
+func validateSignalOptions(opts signalOptions) error {
+	if err := opts.Compatibility.Validate(); err != nil {
 		return err
 	}
-	var trustedProxy net.IP
-	if *proxyIP != "" {
-		trustedProxy = net.ParseIP(*proxyIP)
-		if trustedProxy == nil || trustedProxy.IsUnspecified() {
+	if opts.TrustedProxyIP != "" {
+		ip := net.ParseIP(opts.TrustedProxyIP)
+		if ip == nil || ip.IsUnspecified() {
 			return fmt.Errorf("trusted proxy must be a single IP address")
 		}
 	}
-	if *flutterWebDir != "" {
-		info, err := os.Stat(*flutterWebDir)
+	if opts.FlutterWebDir != "" {
+		info, err := os.Stat(opts.FlutterWebDir)
 		if err != nil || !info.IsDir() {
 			return fmt.Errorf("invalid Flutter web directory")
 		}
-		if info, err = os.Stat(*flutterWebDir + "/index.html"); err != nil || !info.Mode().IsRegular() {
+		if info, err = os.Stat(opts.FlutterWebDir + "/index.html"); err != nil || !info.Mode().IsRegular() {
 			return fmt.Errorf("Flutter web directory is missing index.html")
 		}
 	}
-	if *maxSession <= 0 || *maxSession > 24*time.Hour {
+	if opts.MaxSession <= 0 || opts.MaxSession > 24*time.Hour {
 		return fmt.Errorf("invalid maximum session length")
 	}
-	if *relayKbps != 0 && (*relayKbps < 400 || *relayKbps > 10000) {
+	if opts.RelayKbps != 0 && (opts.RelayKbps < 400 || opts.RelayKbps > 10000) {
 		return fmt.Errorf("relay video budget must be 0 or 400–10000 kbps")
 	}
-	hostKey := appenv.Get("HOST_KEY")
-	listenerHost, _, err := net.SplitHostPort(*listen)
+	listenerHost, _, err := net.SplitHostPort(opts.Listen)
 	if err != nil {
 		return err
 	}
-	if (hostKey != "" || !loopbackHost(listenerHost)) && len(hostKey) < 32 {
+	if (opts.HostKey != "" || !loopbackHost(listenerHost)) && len(opts.HostKey) < 32 {
 		return fmt.Errorf("OPENREMOTE_HOST_KEY must contain at least 32 bytes when exposing the broker")
 	}
-	if *maxAccounts < 1 || *maxConnections < 1 {
+	if opts.MaxAccounts < 1 || opts.MaxConnections < 1 {
 		return fmt.Errorf("max-accounts and max-connections must be positive")
 	}
-	if *noRelay && *relayOnly {
+	if opts.NoRelay && opts.RelayOnly {
 		return fmt.Errorf("disable-relay and relay-only exclude each other")
 	}
-	secret := appenv.Get("TURN_SECRET")
-	var turnURLs []string
-	for _, raw := range []string{*turn, *turnTCP} {
+	turnURLCount := 0
+	for _, raw := range []string{opts.TURN, opts.TURNTCP} {
 		if raw == "" {
 			continue
 		}
 		if err := signal.ValidateICEURL(raw, "turn"); err != nil {
 			return err
 		}
-		turnURLs = append(turnURLs, raw)
+		turnURLCount++
 	}
-	if len(turnURLs) != 0 && len(secret) < 32 {
+	if turnURLCount != 0 && len(opts.TurnSecret) < 32 {
 		return fmt.Errorf("OPENREMOTE_TURN_SECRET must contain at least 32 bytes")
 	}
-	if *relayOnly && len(turnURLs) == 0 {
+	if opts.RelayOnly && turnURLCount == 0 {
 		return fmt.Errorf("relay-only requires TURN")
 	}
-	if *noRelay {
-		turnURLs = nil
-		log.Print("relay disabled: sessions connect directly or fail")
-	}
-	if *stun != "" {
-		if err := signal.ValidateICEURL(*stun, "stun"); err != nil {
+	if opts.STUN != "" {
+		if err := signal.ValidateICEURL(opts.STUN, "stun"); err != nil {
 			return err
 		}
 	}
-	var accounts *signal.AccountStore
-	if *accountDir != "" {
-		accounts, err = signal.OpenAccounts(*accountDir)
-		if err == nil {
-			accounts.SetMaxAccounts(*maxAccounts)
-			err = accounts.StartAuditRetention(ctx, *auditDays)
-		}
-		if err != nil {
-			return fmt.Errorf("open account store: %w", err)
-		}
-	}
-	mailer, err := mailerFromEnv(accounts != nil && ((loopbackHost(listenerHost) && trustedProxy == nil && hostKey == "") || *mailLogCodes))
-	if err != nil {
-		return fmt.Errorf("configure SMTP mailer: %w", err)
-	}
-	adminEmails := signal.ParseAdminEmails(appenv.Get("ADMIN_EMAILS"))
-	if len(adminEmails) > 0 {
-		log.Printf("admin console enabled at /admin for %d account(s)", len(adminEmails))
-	}
-	var stats *signal.RelayStats
-	if *statsURL != "" {
-		u, parseErr := url.Parse(*statsURL)
-		if parseErr != nil || u.Scheme != "http" || !net.ParseIP(u.Hostname()).IsLoopback() || u.User != nil || u.Path != "/stats" || len(secret) < 32 {
+	if opts.StatsURL != "" {
+		u, parseErr := url.Parse(opts.StatsURL)
+		if parseErr != nil || u.Scheme != "http" || !net.ParseIP(u.Hostname()).IsLoopback() || u.User != nil || u.Path != "/stats" || len(opts.TurnSecret) < 32 {
 			return fmt.Errorf("relay stats requires loopback http /stats URL and TURN secret")
 		}
-		stats = &signal.RelayStats{Context: ctx, URL: *statsURL, Token: turnrelay.StatsToken(secret)}
 	}
+	return nil
+}
+
+func signalICEURLs(opts signalOptions) []string {
+	if opts.NoRelay {
+		return nil
+	}
+	var urls []string
+	for _, raw := range []string{opts.TURN, opts.TURNTCP} {
+		if raw != "" {
+			urls = append(urls, raw)
+		}
+	}
+	return urls
+}
+
+func signalStatusPaths(opts signalOptions) (string, string) {
+	if !opts.StatusPage {
+		return "", ""
+	}
+	settingsPath := strings.TrimSpace(opts.StatusSettings)
+	if settingsPath == "" {
+		baseDir := opts.AccountDir
+		if baseDir == "" {
+			baseDir = filepath.Join(os.TempDir(), "openremote-signal")
+		}
+		settingsPath = filepath.Join(filepath.Dir(baseDir), "server-settings.json")
+	}
+	return settingsPath, filepath.Join(filepath.Dir(settingsPath), "logs")
+}
+
+// buildSignalServerConfig builds the broker configuration and path-prefix
+// handler without performing any I/O. Tests can assert the resulting
+// ServerConfig fields directly, including launcher-compatible defaults.
+func buildSignalServerConfig(opts signalOptions, accounts *signal.AccountStore, mailer signal.MailSender, stats *signal.RelayStats, trustedProxy net.IP) (signal.ServerConfig, http.Handler) {
+	turnURLs := signalICEURLs(opts)
 	turnTunnelTarget := ""
-	if *turnWSTunnel {
-		turnTunnelTarget = *turnWSTarget
+	if opts.TurnWSTunnel {
+		turnTunnelTarget = opts.TurnWSTarget
 	}
-	settingsPath, defaultLogDir := "", ""
-	if *statusPage {
-		settingsPath = strings.TrimSpace(*statusSettings)
-		if settingsPath == "" {
-			baseDir := *accountDir
-			if baseDir == "" {
-				baseDir = filepath.Join(os.TempDir(), "openremote-signal")
+	settingsPath, _ := signalStatusPaths(opts)
+	cfg := signal.ServerConfig{
+		DisableEmailRegistration: true,
+		RelayStats:               stats,
+		TrustedProxy:             trustedProxy,
+		RelayOnly:                opts.RelayOnly,
+		RelayDisabled:            opts.NoRelay,
+		RelayVideoBitrate:        opts.RelayKbps * 1000,
+		MaxSession:               opts.MaxSession,
+		MaxConnections:           opts.MaxConnections,
+		HostKey:                  opts.HostKey,
+		Accounts:                 accounts,
+		Mailer:                   mailer,
+		AdminEmails:              signal.ParseAdminEmails(appenv.Get("ADMIN_EMAILS")),
+		UpdatesDirectory:         opts.UpdatesDir,
+		Compatibility:            opts.Compatibility,
+		FlutterWebDirectory:      opts.FlutterWebDir,
+		TurnTunnelTarget:         turnTunnelTarget,
+		StatusPage:               opts.StatusPage,
+		StatusVersion:            versionString(),
+		StatusSettingsPath:       settingsPath,
+		GatewaySocketPath:        strings.TrimSpace(opts.UnixListen),
+		IssueICE: func(expiry time.Time) []signal.ICEServer {
+			var servers []signal.ICEServer
+			if opts.STUN != "" {
+				servers = append(servers, signal.ICEServer{URLs: []string{opts.STUN}})
 			}
-			settingsPath = filepath.Join(filepath.Dir(baseDir), "server-settings.json")
-		}
-		defaultLogDir = filepath.Join(filepath.Dir(settingsPath), "logs")
-		signal.StartStatusFileLog(settingsPath, defaultLogDir)
+			if len(turnURLs) > 0 {
+				user, pass := turnrelay.Credentials(opts.TurnSecret, expiry)
+				servers = append(servers, signal.ICEServer{URLs: turnURLs, Username: user, Credential: pass})
+			}
+			return servers
+		},
 	}
-	broker := signal.NewServer(signal.ServerConfig{DisableEmailRegistration: true, RelayStats: stats, TrustedProxy: trustedProxy, RelayOnly: *relayOnly, RelayDisabled: *noRelay, RelayVideoBitrate: *relayKbps * 1000, MaxSession: *maxSession, MaxConnections: *maxConnections, HostKey: hostKey, Accounts: accounts, Mailer: mailer, AdminEmails: adminEmails, UpdatesDirectory: *updatesDir, Compatibility: compatibility, FlutterWebDirectory: *flutterWebDir, TurnTunnelTarget: turnTunnelTarget, StatusPage: *statusPage, StatusVersion: versionString(), StatusSettingsPath: settingsPath, GatewaySocketPath: strings.TrimSpace(*unixListen), IssueICE: func(expiry time.Time) []signal.ICEServer {
-		var servers []signal.ICEServer
-		if *stun != "" {
-			servers = append(servers, signal.ICEServer{URLs: []string{*stun}})
-		}
-		if len(turnURLs) > 0 {
-			user, pass := turnrelay.Credentials(secret, expiry)
-			servers = append(servers, signal.ICEServer{URLs: turnURLs, Username: user, Credential: pass})
-		}
-		return servers
-	}})
+	broker := signal.NewServer(cfg)
 	var rootHandler http.Handler = broker
 	var prefixes []string
-	for _, raw := range strings.Split(*pathPrefix, ",") {
+	for _, raw := range strings.Split(opts.PathPrefix, ",") {
 		if p := strings.Trim(strings.TrimSpace(raw), "/"); p != "" {
 			prefixes = append(prefixes, "/"+p)
 		}
@@ -397,7 +496,7 @@ func serve(ctx context.Context, args []string) error {
 						r2.URL.Path = "/"
 					}
 					r2.URL.RawPath = ""
-					if r2.URL.Path == "/" && !*statusPage {
+					if r2.URL.Path == "/" && !opts.StatusPage {
 						w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 						_, _ = w.Write([]byte("OpenRemote server is running. Use the desktop client to connect.\n"))
 						return
@@ -409,8 +508,52 @@ func serve(ctx context.Context, args []string) error {
 			broker.ServeHTTP(w, r)
 		})
 	}
-	srv := &http.Server{Addr: *listen, Handler: rootHandler, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10, BaseContext: func(net.Listener) context.Context { return ctx }}
-	legacyConnCtx := signal.LegacyProxyContext(*listen, *accountDir, trustedProxy)
+	return cfg, rootHandler
+}
+
+func runSignalServer(ctx context.Context, opts signalOptions) error {
+	if err := validateSignalOptions(opts); err != nil {
+		return err
+	}
+	var trustedProxy net.IP
+	if opts.TrustedProxyIP != "" {
+		trustedProxy = net.ParseIP(opts.TrustedProxyIP)
+	}
+	_, listenerHost, _ := net.SplitHostPort(opts.Listen)
+	var accounts *signal.AccountStore
+	var err error
+	if opts.AccountDir != "" {
+		accounts, err = signal.OpenAccounts(opts.AccountDir)
+		if err == nil {
+			accounts.SetMaxAccounts(opts.MaxAccounts)
+			err = accounts.StartAuditRetention(ctx, opts.AuditDays)
+		}
+		if err != nil {
+			return fmt.Errorf("open account store: %w", err)
+		}
+	}
+	mailer, err := mailerFromEnv(accounts != nil && ((loopbackHost(listenerHost) && trustedProxy == nil && opts.HostKey == "") || opts.MailLogCodes))
+	if err != nil {
+		return fmt.Errorf("configure SMTP mailer: %w", err)
+	}
+	adminEmails := signal.ParseAdminEmails(appenv.Get("ADMIN_EMAILS"))
+	if len(adminEmails) > 0 {
+		log.Printf("admin console enabled at /admin for %d account(s)", len(adminEmails))
+	}
+	var stats *signal.RelayStats
+	if opts.StatsURL != "" {
+		stats = &signal.RelayStats{Context: ctx, URL: opts.StatsURL, Token: turnrelay.StatsToken(opts.TurnSecret)}
+	}
+	if opts.NoRelay {
+		log.Print("relay disabled: sessions connect directly or fail")
+	}
+	settingsPath, defaultLogDir := signalStatusPaths(opts)
+	if opts.StatusPage {
+		signal.StartStatusFileLog(settingsPath, defaultLogDir)
+	}
+	_, rootHandler := buildSignalServerConfig(opts, accounts, mailer, stats, trustedProxy)
+	srv := &http.Server{Addr: opts.Listen, Handler: rootHandler, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10, BaseContext: func(net.Listener) context.Context { return ctx }}
+	legacyConnCtx := signal.LegacyProxyContext(opts.Listen, opts.AccountDir, trustedProxy)
 	srv.ConnContext = func(ctx context.Context, c net.Conn) context.Context {
 		if legacyConnCtx != nil {
 			ctx = legacyConnCtx(ctx, c)
@@ -423,7 +566,7 @@ func serve(ctx context.Context, args []string) error {
 		defer cancel()
 		_ = srv.Shutdown(stop)
 	}()
-	if sock := strings.TrimSpace(*unixListen); sock != "" {
+	if sock := strings.TrimSpace(opts.UnixListen); sock != "" {
 		_ = os.MkdirAll(filepath.Dir(sock), 0o777)
 		_ = os.Remove(sock)
 		uln, uerr := net.Listen("unix", sock)
@@ -442,7 +585,7 @@ func serve(ctx context.Context, args []string) error {
 		}()
 		log.Printf("signal listening on unix socket %s", sock)
 	}
-	listener, err := net.Listen("tcp", *listen)
+	listener, err := net.Listen("tcp", opts.Listen)
 	if err != nil {
 		return err
 	}

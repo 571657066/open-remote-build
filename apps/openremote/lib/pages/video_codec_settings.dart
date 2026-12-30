@@ -16,6 +16,30 @@ import 'session/remote_models.dart';
 import 'session/remote_stats_tracker.dart' show isRetryableBusyEvent;
 import 'session/session_hint.dart';
 
+/// Formats a local display refresh rate in Hz for the detection panel.
+String formatRefreshRate(double hz) =>
+    '${hz.toStringAsFixed(hz == hz.roundToDouble() ? 0 : 2)} Hz';
+
+/// System-level detection rows from fields already returned by
+/// [OpenRemoteNative.videoCodecSupport] and Flutter's local display.
+List<(String, String)> videoCodecProbeSummary(
+  S s,
+  Map<String, Object?>? support,
+  double? refreshRateHz,
+) => [
+  if (support?['osBuild'] is int)
+    (s.gpuCodecOsBuild, '${support!['osBuild']}'),
+  if (support != null && support.containsKey('hevcExtensionInstalled'))
+    (
+      s.gpuCodecHevcExtension,
+      support['hevcExtensionInstalled'] == true
+          ? s.gpuCodecInstalled
+          : s.gpuCodecNotSupported,
+    ),
+  if (refreshRateHz != null && refreshRateHz > 0)
+    (s.displayRefreshRate, formatRefreshRate(refreshRateHz)),
+];
+
 /// Windows settings panel: GPU hardware encode/decode probe and one-click
 /// installation of Microsoft's official HEVC Video Extensions.
 class VideoCodecSettingsSection extends StatefulWidget {
@@ -125,6 +149,15 @@ class _VideoCodecSettingsSectionState extends State<VideoCodecSettingsSection> {
     );
   }
 
+  Widget _boolChip(bool ok) {
+    final c = context.or.colors;
+    return _statusChip(
+      label: ok ? S.of(context).gpuCodecSupported : S.of(context).gpuCodecNotSupported,
+      color: ok ? c.online : c.textTertiary,
+      background: ok ? c.accentSoft : c.pillBackground,
+    );
+  }
+
   Widget _codecRow({
     required String name,
     required Map<String, Object?> encode,
@@ -135,8 +168,11 @@ class _VideoCodecSettingsSectionState extends State<VideoCodecSettingsSection> {
     final c = context.or.colors;
     final t = context.or.text;
     final encOk = encode['supported'] == true;
+    final encListed = encode['listed'];
     final decOk = decode['supported'] == true;
     final dxva = decode['dxva'] == true;
+    final decDxva = decode['dxva'];
+    final mftCount = decode['mftCount'];
 
     final String decLabel;
     final Color decColor;
@@ -200,6 +236,34 @@ class _VideoCodecSettingsSectionState extends State<VideoCodecSettingsSection> {
                   ),
                 ],
               ),
+              if (encListed is bool)
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text('${s.gpuCodecEncoderListed}：', style: t.caption),
+                    _boolChip(encListed),
+                  ],
+                ),
+              if (decDxva is bool)
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text('${s.gpuCodecDxva}：', style: t.caption),
+                    _boolChip(decDxva),
+                  ],
+                ),
+              if (mftCount is int)
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text('${s.gpuCodecMftCount}：', style: t.caption),
+                    _statusChip(
+                      label: '$mftCount',
+                      color: mftCount > 0 ? c.online : c.textTertiary,
+                      background: mftCount > 0 ? c.accentSoft : c.pillBackground,
+                    ),
+                  ],
+                ),
             ],
           ),
           if (note != null) ...[
@@ -234,6 +298,11 @@ class _VideoCodecSettingsSectionState extends State<VideoCodecSettingsSection> {
     final h265Decode = _map(decode['h265']);
     final h265Ready = h265Decode['supported'] == true;
     final h265Dxva = h265Decode['dxva'] == true;
+    final details = videoCodecProbeSummary(
+      s,
+      _support,
+      View.maybeOf(context)?.display.refreshRate,
+    );
 
     final bannerColor = _banner == null
         ? c.textSecondary
@@ -278,6 +347,29 @@ class _VideoCodecSettingsSectionState extends State<VideoCodecSettingsSection> {
             ],
           ),
         ),
+        if (details.isNotEmpty) ...[
+          const SizedBox(height: ORSpace.md),
+          ORCard(
+            padding: const EdgeInsets.all(ORSpace.md),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(s.gpuCodecDetailsTitle, style: t.body.copyWith(fontWeight: FontWeight.w600)),
+                const SizedBox(height: ORSpace.sm),
+                for (final (label, value) in details)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 2),
+                    child: Row(
+                      children: [
+                        Text('$label：', style: t.caption),
+                        Text(value, style: t.caption),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
         const SizedBox(height: ORSpace.md),
         ORCard(
           padding: const EdgeInsets.symmetric(horizontal: ORSpace.md, vertical: ORSpace.xs),

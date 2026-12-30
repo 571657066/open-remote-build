@@ -136,3 +136,47 @@
 - QA：`flutter analyze` No issues found!；`fnos_login_form_test.dart` 29/29（原 19 含 1 条改写 + T2 3 条 + T1 7 条，全走钩子隔离真实缓存）；settings+recovery 13/13；全量 430 passed / 8 failed 与干净 HEAD worktree 复核失败集合完全一致（mobile 2、qr 1、release_updates 5 均为在案基线）；`go test ./internal/fnosgw/... ./cmd/open-remote/...`、`go vet ./...` 通过（GOTOOLCHAIN=local）；stub 与 io 公开 API 静态一致；无真实密码入代码/日志
 - 交付：源码推送构建仓库 571657066/open-remote-build master（a42ee37..13508f5），Windows 出包 run 52690610698 success，重打 `OpenRemote-Tailscale-Win64.zip`（48418861 B，75 条目，app.so f1a2a5e3/exe 47f4328c，含 install-lock-service.bat 与说明 txt）；旧 zip 备份 `OpenRemote-Tailscale-Win64-2.1.6-备份.zip`。本次无 Go 业务改动，helper 与 NAS FPK 无需重编重打；本地 `OpenRemote-Tailscale-Win64\` 目录已就地覆盖为新版（app.so f1a2a5e3）。过程坑：重打脚本读写同一 zip 致 BadZipFile，从备份恢复后以独立读取源重打成功
 - 执行模式：标准模式；换路次数：0；遗留待办不变（基线 2 条 mobile 测试失败与观察项维持「下次再说」）
+
+## [2026-12-30 20:05] 决策 #20 — enheng.shenzhuo.vip UDP 中转优化（模式选择 / 子代理补全）
+- 分工：用户「按流程」「kimi-k3.2-flash 思考，hy3 flash（免费）实施」。图片核实 `Kimi-K3.2-Flash`（0.10x）在环境模型列表中存在，免费档 `hy3-implementer`（hy3）在册
+- 子代理补全：改 daily-dev skill「用户点名的模型缺子代理时，确认模型存在后自动新建并登记路由，补不全就立刻停止」；两侧 `~/.workbuddy` 与 `~/.codebuddy` 同步新建 `kimi-k3.2-flash-planner`（model: kimi-k3.2-flash），登记 `model_subagent_map.json` + `stage-0-modes.md` + `model-subagent-map.md` + `test_subagent_router.py`（16/16 通过），并给 hy3 补 `hy3-flash` 别名；resolve 思考→kimi-k3.2-flash-planner、实施→hy3-implementer 均成功
+- 硬约束：一定走 `enheng.shenzhuo.vip`，若飞牛服务端 UDP 更优则用 UDP；不动神卓/5666/Lucky/飞牛 nginx，公网地址只基于 `https://enheng.shenzhuo.vip/` 拼接路径
+- 规划：`kimi-k3.2-flash-planner` 产出 `.scratch/relay-udp-prefer/brainstorm.md` 与 `plan.md`。核心发现：闭源 `launcher`（无源码）硬编码 `-relay-only`、只下发 `turn:127.0.0.1:3478?transport=tcp` + `-turn-ws-tunnel`，relay 仅绑 `127.0.0.1` 且分配端口仅 3479–3480（2 个），FPK 容器 bridge 无 UDP 端口发布 → 两端只能经 `wss://enheng.shenzhuo.vip/app/openremote/api/turn-ws` 走 TCP 443。TURN 软件本身支持 UDP（`relay.go:120`），`OPENREMOTE_RELAY_TRANSPORT=udp` 开关存在但单独设置无效（无 UDP URL 可留，`rtc.go:177-179` 回退）。推荐方案 A：新增进程内 `nas` all-in-one 子命令替换闭源 launcher，UDP 优先 + TCP/WS 自动兜底，重打 FPK 2.1.7，Windows 零重编。T0 部署门禁（公网 UDP 能否到 NAS / 不动神卓边界）未通过前不施工
+- 测算订正（用户指出通道为 100M 且上下行可跑满）：复核 `pktmon_clean.pcapng` 去重后 TCP 443(114.66.37.59) 下行 35s 均值 36.1 KB/s、峰值 106.5 KB/s、中位 19.4 KB/s、无一秒>500 KB/s（原始记录 127560、每包被 pktmon 重复导出 4 次）。该数值只是**该 35s 抓包窗口内会话的实际下行载荷**，既非通道带宽、也不代表持续高负载画面；抓包期画面很可能静止/低变化（WebRTC 桌面增量编码静止时本就几乎不发帧）。此前把 36 KB/s 解读为「通道窄/3Mbps 堵死」及「22.9% 重传=拥塞」的因果推导不成立，全部作废。UDP 的价值应重新定位为「抗 TCP 队头阻塞延迟尖峰」而非「提带宽」，需在有持续画面变化+丢包的条件下重抓定位真实卡顿机制，不预设结论
+
+## [2026-12-30 20:25] 决策 #21 — 纯 TCP/WS 中转卡顿优化（模式选择 / 规划）
+- 分工：用户「那就优化tcp……是不是你的飞牛nas服务端软件弄得有问题」，沿用 kimi-k3.2-flash-planner 思考、hy3-implementer 实施
+- 硬约束：纯 TCP，一定走 enheng.shenzhuo.vip 的 wss://enheng.shenzhuo.vip/app/openremote/api/turn-ws (443)；不下发 UDP TURN URL、不开公网 UDP 端口、不新增 compose ports；不动神卓/5666/Lucky/飞牛 nginx/飞牛网关与 Cookie；不依赖 ZeroTier/Tailscale；不以压低码率换流畅
+- 规划：kimi-k3.2-flash-planner 产出 .scratch/tcp-relay-opt/brainstorm.md 与 plan.md。坐实 FPK 2.1.6 闭源 launcher 短板：强制 -relay-only、只发 turn:127.0.0.1:3478?transport=tcp、TURN 分配端口仅 3479-3480 (2 个)、allocation UDP socket 未调缓冲；与客户端 Trickle && !Handoff 时按每 IPv4 扇出 allocation 叠加。已证伪伪根因：Go TCPConn 默认 TCP_NODELAY=true、io.Copy 32KB 不等待、SetReadLimit(64KB) 被 websocket.NetConn 重置为 -1、-relay-video-kbps=0 未压码率
+- 首批纯服务端方案(T1-T4)：进程内 nas all-in-one 子命令替换闭源 launcher(逐项对齐 MaxSession=24h/StatusPage/mailLogCodes/PATH_PREFIX/app.sock/secrets.txt 零改写)，TURN 分配端口扩到 49160-49259(纯容器内部经 localRelayGenerator 本地交换，无需公网端口)，allocation UDP socket 4/2/1MiB 缓冲，turn_ws.go 修 read limit 顺序(128KiB)+SetNoDelay+CompressionDisabled；FPK 2.1.7 重打，Windows 零重编。B1-B3 helper 改动默认不做，须 T5 实测数据+用户单独授权
+- 门禁：T0 线上 FPK 版本/容器配置/secrets.txt 只读核查未通过前不覆盖交付主包与现场安装
+- 实施(T1-T4, hy3-implementer)：T1 `cmd/open-remote/main.go` 抽 signalOptions/parseSignalOptions/validateSignalOptions/signalStatusPaths/signalICEURLs/buildSignalServerConfig/runSignalServer(signal 子命令行为零变)，新增 `nas.go`(nas 子命令+secrets.txt 两键齐全零改写/缺键原子补写0600/短键报错+进程内 turnrelay.Open 127.0.0.1 loopback 下发唯一 turn:127.0.0.1:port?transport=tcp)；T2 `internal/turnrelay/buffer.go`+local.go/relay.go allocation UDP socket 4/2/1MiB 回退与分配失败限流安全日志，localRelayGenerator 地址改写链不破坏；T3 `internal/signal/turn_ws.go` SetReadLimit 移到 NetConn 后(128KiB)+SetNoDelay+CompressionDisabled，鉴权/Cookie/io.Copy32KB/HTTP超时不变；新增测试 nas_test.go/relay_test.go/relay_buffer_{unix,windows}_test.go/turn_ws_test.go
+- T4 模板与打包：`deploy/nas-fpk/{Dockerfile,docker-compose.yaml}` 入库(ENTRYPOINT ["/open-remote","nas"] 不 COPY launcher、compose tag 2.1.7 无 ports 无 network_mode 保留原卷与网关env)；`scripts/package-nas-fpk.py` 支持 4 个必填新构件参数+plain tar 原位重写+6 项自检(去掉 17031330 硬编码)，新增 `scripts/test_package_nas_fpk.py`(9 用例) 并接入 `test-packages.sh`；交叉编译 linux amd64(17072290B e_machine62)/arm64(15663266B e_machine183)，产出候选包 `.scratch/tcp-relay-opt/OpenRemote-NAS-Server-2.1.7-候选-未对照线上基线.fpk`(14993264B)
+- QA：go test ./cmd/open-remote/... ./internal/turnrelay/... ./internal/signal/... ./internal/rtc/... 全绿(cmd/open-remote 17顶层6、turnrelay 3、signal 86+client1)、go vet 通过、help 含 nas；Python 打包 9/9、独立只读复核 verify_fpk.py 8/8 PASS；交付 2.1.6 FPK/zip 仍 14960911B 未变，Win64/散装目录/无关工作区文件未动
+- 门禁：T0 线上 FPK 版本/容器配置/secrets.txt 只读核查未通过，候选包不覆盖交付主包、不现场安装；待用户贴回 T0 输出并确认纯 TCP 边界预期后转正与安装
+
+## [2026-12-30 21:18] 决策 #21 收尾 — 2.1.7 转正覆盖（用户授权跳过 T0）
+- 用户指令「不用备份直接转正覆盖」「继续」：明确授权跳过 T0 线上基线只读核查、不备份 2.1.6，直接覆盖交付主包
+- 转正：以候选包 `.scratch/tcp-relay-opt/OpenRemote-NAS-Server-2.1.7-候选-未对照线上基线.fpk`(14993264B, md5 6bd63763) 覆盖 `OpenRemote-NAS-Server.fpk` 与 `OpenRemote-NAS-Server.zip`（注：zip 实为同内容 gzip 副本，非真 zip），两者 md5 与候选包逐字节一致
+- 独立只读结构自检(不依赖已被覆盖的 2.1.6 基线)：外层 gzip+20 成员、app.tgz 单层 gzip+20 条目、manifest version=2.1.7 且 checksum=md5(app.tgz)、Dockerfile ENTRYPOINT ["/open-remote","nas"] 无 launcher、compose 无 ports/无 UDP/tag 2.1.7、amd64/arm64 ELF magic 与 e_machine(62/183) 且与构建产物逐字节一致 —— 17/17 PASS
+- 风险告知已履行：跳过 T0 存在「线上版本/密钥/挂载与 2.1.6 基线不一致导致升级失败或回滚困难」风险，用户坚持；2.1.6 原包未备份，如需回滚只能从构建仓库重新出包
+- 未做：未现场安装、未覆盖散装目录 `OpenRemote-NAS-Server/`、未动 Win64 包、未 git add/commit；B 组 helper 仍待动态实测数据
+
+## [2026-12-30 21:55] 决策 #22 — 连接方式自选 / 控制中心能力门控 / 右Shift+1回归 / B1-B3（模式选择+追问）
+- 分工：用户「@skill:daily-dev【deepseek-v4-pro 思考，hy3(免费的)实施】」。deepseek-v4-pro 在环境模型缓存中存在但无子代理→按 skill「子代理补全」两侧新建 `deepseek-v4-pro-planner`(model: deepseek-v4-pro)、登记 model_subagent_map.json + stage-0-modes.md + model-subagent-map.md + test_subagent_router.py，两侧路由测试 16/16 全绿、resolve 成功；hy3→hy3-implementer 已登记
+- 工作树：决策 #21 的 T1-T4 与 dev-log 未提交改动（本会话延续），不覆盖不清理
+- 四项需求：
+  1. 保留 ZeroTier/Tailscale 不经飞牛 NAS 直连；自动检测被控/主控端连接类型，发起远控时用户自选连接方式
+  2. 控制中心选项按设备能力检测动态启用/禁用，去掉「可手动尝试」文案（范围含编解码 + 画质/帧率）
+  3. 键盘右 Shift+1 出不来（回归 bug）修复
+  4. 上轮规划的 B1-B3 helper 优化直接做
+- 追问门禁结论（用户拍板）：
+  - 直连红线：**仅客户端可选，服务端不动**（RelayOnly 保持，不改 enheng.shenzhuo.vip 服务端下发策略）；公网地址仍只基于 https://enheng.shenzhuo.vip/；不动神卓/5666/Lucky/飞牛 nginx/飞牛网关与 Cookie
+  - 连接方式：自动检测 + 手动可选，直连优先
+  - 能力门控范围：编解码 + 画质/帧率等全控制中心受设备能力影响的选项
+- 待规划子代理查清的核心矛盾：服务端 RelayOnly 禁用 host 候选时，客户端侧「ZeroTier/Tailscale 不经 NAS 直连」的真实落地路径（LAN 直连配对 / tailnet 直连 / 本地网卡路径选择），若客户端不动服务端则物理不可达须在门禁明确告知
+- 规划：`deepseek-v4-pro-planner` 产出 `.scratch/conn-choice-and-controls/brainstorm.md`、`plan.md`。**需求1 红线冲突已证伪**：ZeroTier/Tailscale 直连走独立的免账号 LAN/tailnet 路径（`msg.LAN=true`、空 ICE 配置、host 候选，`internal/rtc/rtc.go:78-81`、`internal/lan/bridge.go`、`lan_directory.dart:539-552`），不经 enheng.shenzhuo.vip、不受服务端 RelayOnly 约束，纯客户端可实现，服务端零改动。需求3 根因：被控端 `remote_input.h:318` 用 `MAPVK_VK_TO_VSC` 不区分左右修饰键，右 Shift 被当左 Shift（0x2A 而非 0x36）注入，改 `MAPVK_VK_TO_VSC_EX`+右修饰键显式 scancode 表。需求2 能力字段被控端已全上报，纯 Dart 门控
+- [4] 门禁决议（用户拍板，覆盖 plan 默认值）：Q1 连接方式**细分局域网/Tailscale/ZeroTier/经nas中转**（需暴露 Go tailnet/ZeroTier 探测到 Dart，改 helper）；Q2 不可用项**置灰、不显示任何说明文案**（删 codecManualHint 使用）+ **设置页检测功能增加检测内容**；Q3 B3 保守（仅隧道禁 1:1 小帧 parity，保 NACK/RTX/PLI）；Q4 接受本地全绿 + 四项合并一次重出 Win64 包，服务端/FPK 零改动
+- 实施(T1-T6, hy3-implementer)：T1 控制中心能力门控(control_center.dart/remote_models.dart/strings.dart，编解码/4:4:4/HDR按 canSelectCodec 置灰无说明、帧率按 maxRefreshRate 裁剪、删 codecManualHint；video_codec_settings.dart 设置检测面板扩展)+`control_center_gating_test.dart`/`video_codec_settings_test.dart`；T2 连接方式自选(新增 `connection_choice.dart` 四档 lan/tailscale/zerotier/relay 检测+选择器，`session_window.dart` remoteTargetFor 加 force 参数走 LAN/`lan:` 直连或账号 relayOnly，`state_lan.dart` 抽 lanReachable，`ctl_service.dart` allowChoice:false，`openremote_native_plugin.cpp` 新增 `networkInterfaces` 探测 GetAdaptersAddresses 分类)+`connection_choice_test.dart`；T3 `remote_input.h` Key() 改 MAPVK_VK_TO_VSC_EX + ModifierScan 右修饰键显式表(RSHIFT=0x36/RCONTROL=0x1D+E0/RMENU=0x38+E0)修右 Shift+1；T4-T6 B1 `trickle.go` limitTurnWSPaths 纯隧道每PC 1次WS Dial+turnws.go SetReadLimit(128KiB)移到NetConn后、B2 `turnws.go` turnWSTunnelConn 零睡眠突发合并写泵(256槽/≤16KiB)、B3 `fec.go` newFECSender(tunnelMode) 仅隧道禁单包1:1 parity 保NACK/RTX/PLI，新增 b1_turnws_test.go/b2_write_pump_test.go/fec_tunnel_test.go
+- QA(T1-T6)：flutter analyze No issues found!；Dart 新增+相关测试45 passed、全量+450 -8(失败集合与基线 mobile2/qr1/release_updates5 一致)；Go test ./internal/rtc/... ./internal/agent/... ./internal/viewer/... 全绿 + ./internal/signal/... 60.7s全绿 + go vet 通过，-race 本机无 gcc 以普通测试替代
+- T7 出包：决策 #21 服务端源码 + #22 本批源码一并提交推送构建仓库 571657066/open-remote-build master 触发 Windows workflow；FPK 2.1.7 零重打、服务端下发策略零改动；排除 generated registrant / fnosgw.go 换行符标记 / 未跟踪 open-remote.exe

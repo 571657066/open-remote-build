@@ -1,0 +1,6 @@
+ARG TARGETARCH
+FROM scratch
+ARG TARGETARCH
+COPY --chmod=0755 bin/open-remote-linux-${TARGETARCH} /open-remote
+ENV HTTP_PORT=18080 HTTP_BIND=127.0.0.1 TURN_PORT=3478 DATA_DIR=/data PATH_PREFIX=or,app/openremote GATEWAY_SOCKET=/app/target/app.sock TURN_MIN_PORT=49160 TURN_MAX_PORT=49259
+ENTRYPOINT ["/open-remote", "nas"]

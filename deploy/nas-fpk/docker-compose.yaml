@@ -1,0 +1,22 @@
+services:
+  openremote:
+    build:
+      context: ${TRIM_APPDEST}/docker
+      dockerfile: Dockerfile
+    image: openremote-gateway-server:2.1.7
+    container_name: openremote-gateway
+    restart: unless-stopped
+    pull_policy: never
+    volumes:
+      - ${TRIM_APPDEST}:/app/target:rw
+      - ${TRIM_PKGVAR}/data:/data
+      - /:/host:rslave
+    environment:
+      TZ: Asia/Shanghai
+      HTTP_PORT: "18080"
+      HTTP_BIND: "127.0.0.1"
+      PATH_PREFIX: "or,app/openremote"
+      GATEWAY_SOCKET: /app/target/app.sock
+      TURN_MIN_PORT: "49160"
+      TURN_MAX_PORT: "49259"
+      PUBLIC_IP: "114.66.37.59"

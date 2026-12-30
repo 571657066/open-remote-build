@@ -206,6 +206,15 @@ class S {
   );
   String get lanInvalidAddress =>
       _t('请输入有效的内网地址和端口', 'Enter a valid private address and port');
+  String get connectionChoiceTitle => _t('选择连接方式', 'Choose connection');
+  String get connectionLanDirect => _t('局域网直连', 'LAN direct');
+  String get connectionTailscaleDirect => _t('Tailscale 直连', 'Tailscale direct');
+  String get connectionZeroTierDirect => _t('ZeroTier 直连', 'ZeroTier direct');
+  String get connectionNasRelay => _t('经 nas 中转', 'Via NAS relay');
+  String get connectionDirectHint => _t('不经 NAS', 'Does not go through NAS');
+  String get connectionRelayHint =>
+      _t('经 enheng.shenzhuo.vip 中转', 'Relayed via enheng.shenzhuo.vip');
+  String get connectionFastest => _t('最快', 'Fastest');
   String get lanPairTitle => _t('局域网配对', 'LAN pairing');
   String get lanNotPaired =>
       _t('配对后无需登录即可在局域网连接', 'Pair to connect locally without signing in');
@@ -1341,7 +1350,6 @@ class S {
   String get autoLockOff => _t('未开启', 'Off');
   String get remoteVolume => _t('被控端音量', 'Remote volume');
   String get unsupportedOnRemote => _t('被控端不支持', 'Not supported by the remote');
-  String get codecManualHint => _t('可手动尝试，需被控端硬件支持', 'Can try manually; needs remote hardware support');
   String codecUnsupported(String codec) =>
       _t('被控端不支持 $codec 编码', 'The remote cannot encode $codec');
   String get privacyBlocksInput =>
@@ -1770,6 +1778,13 @@ class S {
   String get gpuCodecHevcGpuOnly => _t('显卡支持，缺解码组件', 'GPU supports it; decoder missing');
   String get gpuCodecDriverLine => _t('驱动版本', 'Driver version');
   String get gpuCodecUnknown => _t('未识别', 'Unknown');
+  String get gpuCodecDetailsTitle => _t('本机能力检测详情', 'Local capability details');
+  String get gpuCodecOsBuild => _t('系统版本', 'OS build');
+  String get gpuCodecHevcExtension => _t('HEVC 解码扩展', 'HEVC decoder extension');
+  String get gpuCodecInstalled => _t('已安装', 'Installed');
+  String get gpuCodecEncoderListed => _t('编码器已列出', 'Encoder listed');
+  String get gpuCodecDxva => _t('DXVA 硬件解码', 'DXVA hardware decode');
+  String get gpuCodecMftCount => _t('MFT 解码器数', 'MFT decoders');
   String get hevcOneClickInstall => _t('一键安装 H.265 解码组件', 'Install H.265 decoder');
   String get hevcOneClickReinstall => _t('一键重装 H.265 解码组件', 'Reinstall H.265 decoder');
   String get hevcReinstalling => _t('正在卸载旧组件并重新安装官方 HEVC 解码器，请稍候…', 'Removing old HEVC decoder and reinstalling the official extension…');

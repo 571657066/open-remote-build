@@ -21,3 +21,10 @@ for package in openremote_native openremote_ui; do
     flutter test --no-pub --reporter expanded
   )
 done
+
+# FPK packaging script tests (Python stdlib unittest only).
+if command -v python >/dev/null 2>&1; then
+  python scripts/test_package_nas_fpk.py
+else
+  python3 scripts/test_package_nas_fpk.py
+fi

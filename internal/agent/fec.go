@@ -50,6 +50,7 @@ type fecSender struct {
 
 	// Atomic metrics updated on applyBitrate (~1-10 Hz) so the RTP hot path is lock-free when OFF.
 	active          atomic.Bool
+	disableSmall1x  atomic.Bool
 	epoch           atomic.Uint64
 	lossPerm        atomic.Int32
 	rttMs           atomic.Int32
@@ -94,8 +95,13 @@ func (f fecSenderFactory) NewInterceptor(string) (interceptor.Interceptor, error
 	return f.sender, nil
 }
 
-func newFECSender() *fecSender {
-	return &fecSender{streams: make(map[uint32]*fecStream)}
+// tunnelMode disables only 1:1 small-frame parity on the pure TCP/WS TURN
+// tunnel, where outer TCP already retransmits and parity amplifies head-of-line
+// blocking. NACK/RTX, IDR parity and PLI remain enabled.
+func newFECSender(tunnelMode bool) *fecSender {
+	f := &fecSender{streams: make(map[uint32]*fecStream)}
+	f.disableSmall1x.Store(tunnelMode)
+	return f
 }
 
 func (f *fecSender) bind(pc *webrtc.PeerConnection) {
@@ -219,6 +225,9 @@ func (f *fecSender) groupSize(isIDR bool, framePkts, payloadLen int, marker bool
 	// frames get 1 parity packet at Marker (unless a rate-limited video pipe >1 Mbps is congested).
 	if lowRate {
 		if framePkts == 1 && marker && payloadLen <= fecSmallSingleMax {
+			if f.disableSmall1x.Load() {
+				return 0
+			}
 			return 1
 		}
 		if framePkts <= fecSmallFrameMaxPkts && (!congested || sent < fecInteractiveCeil) {

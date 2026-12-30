@@ -44,13 +44,18 @@ extension LanState on AppState {
         lan.paired[device.id]?.accountSession == true;
   }
 
-  bool useLan(String id) =>
+  /// Whether the authenticated local route to [id] is reachable, ignoring the
+  /// global "prefer relay" switch so the connection picker can still offer it.
+  bool lanReachable(String id) =>
       lan.access(id) != null &&
       !_remoteDevices.any(
         (d) =>
             d.id == id &&
             (d.isThis || d.platform.name != lan.paired[id]?.platform),
-      ) &&
+      );
+
+  bool useLan(String id) =>
+      lanReachable(id) &&
       (!hasAccountDevice(id) ||
           !_remoteDevices.any(
             (d) =>

@@ -272,6 +272,8 @@ class RemoteQualityMenu {
     final bitrate = stats.bitrate;
     final hdr = stats.colorMode == 'hdr';
     final sdr = stats.sdrColor;
+    final trueColorEnabled = !busy && stats.canSelectCodec('h265-444');
+    final hdrEnabled = !busy && stats.canSelectCodec(hdr ? sdr : 'h265-hdr');
     final rates = mobileBitratesMbps.where((rate) => rate * 1000000 <= stats.maxBitrate);
     final quickRates = desktopQuickBitratesMbps
         .where((rate) => rate * 1000000 <= stats.maxBitrate)
@@ -282,6 +284,20 @@ class RemoteQualityMenu {
       checked: bitrate == value,
       onTap: () => onBitrate(value),
     );
+    ORMenuItem codecItem(String codec) {
+      final enabled = !busy && stats.canSelectCodec(codec);
+      return ORMenuItem(
+        label: videoEncoderLabel(codec, s),
+        checked: !stats.usesColorStream && stats.codecPreference == codec,
+        enabled: enabled,
+        badge: stats.softwareCodecs.contains(splitVideoChoice(codec).$1)
+            ? s.softwareDecodeTag
+            : stats.codecOptions[codec] == true
+            ? s.hardwareEncoderTag
+            : null,
+        onTap: enabled ? () => onCodec(codec) : null,
+      );
+    }
     return [
       if (onLowBandwidth != null)
         ORMenuItem(
@@ -329,7 +345,7 @@ class RemoteQualityMenu {
               checked: savedFrameRate == null,
               onTap: () => onFrameRate?.call(null),
             ),
-            for (final fps in const [15, 30, 45, 60, 90])
+            for (final fps in frameRateChoices(stats.maxRefreshRate))
               ORMenuItem(
                 label: s.fps(fps),
                 checked: savedFrameRate == fps,
@@ -362,19 +378,7 @@ class RemoteQualityMenu {
         badge: stats.codecPending ? '…' : null,
         enabled: !hdr && !busy && stats.codecOptions.isNotEmpty,
         children: [
-          for (final codec in stats.codecMenuChoices)
-            ORMenuItem(
-              label: videoEncoderLabel(codec, s),
-              checked: !stats.usesColorStream && stats.codecPreference == codec,
-              enabled: !busy && stats.canSelectCodec(codec),
-              detail: stats.codecUnsupported(codec) ? s.codecManualHint : null,
-              badge: stats.softwareCodecs.contains(splitVideoChoice(codec).$1)
-                  ? s.softwareDecodeTag
-                  : stats.codecOptions[codec] == true
-                  ? s.hardwareEncoderTag
-                  : null,
-              onTap: () => onCodec(codec),
-            ),
+          for (final codec in stats.codecMenuChoices) codecItem(codec),
         ],
       ),
       if (stats.codecOptions.isNotEmpty) ...[
@@ -392,18 +396,16 @@ class RemoteQualityMenu {
             ORMenuItem(
               label: '${s.trueColor} 4:4:4',
               checked: sdr == 'h265-444',
-              enabled: !busy,
-              detail: stats.canSelectCodec('h265-444') ? null : s.codecManualHint,
-              onTap: () => onCodec('h265-444'),
+              enabled: trueColorEnabled,
+              onTap: trueColorEnabled ? () => onCodec('h265-444') : null,
             ),
           ],
         ),
         ORMenuItem(
           label: 'HDR',
           checked: hdr,
-          enabled: !busy,
-          detail: stats.canSelectCodec(hdr ? sdr : 'h265-hdr') ? null : s.codecManualHint,
-          onTap: () => onCodec(hdr ? sdr : 'h265-hdr'),
+          enabled: hdrEnabled,
+          onTap: hdrEnabled ? () => onCodec(hdr ? sdr : 'h265-hdr') : null,
         ),
       ],
       if (smooth case final bool on)

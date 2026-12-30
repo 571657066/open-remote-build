@@ -110,7 +110,7 @@ func newSender(loopback, loopbackOnly bool, approved sigproto.Message, profile s
 	}
 	pacer := newMeasuredPacer(profile.InitialBitrate)
 	pacer.setCeiling(profile.MaxBitrate, false)
-	fec := newFECSender()
+	fec := newFECSender(rtc.NeedsTurnWSTunnel(approved.ICEServers))
 	fec.pacer = pacer.bounded
 	closePacer := func() {
 		_ = fec.Close()
@@ -181,7 +181,7 @@ func newSender(loopback, loopbackOnly bool, approved sigproto.Message, profile s
 		}
 	}
 	if approved.Handoff {
-		rtc.ConfigureHandoff(&settings, approved.RelayOnly)
+		rtc.ConfigureHandoff(&settings, approved.RelayOnly, approved.ICEServers)
 	}
 	if loopbackOnly {
 		RestrictToLoopback(&settings)

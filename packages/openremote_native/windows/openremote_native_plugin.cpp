@@ -30,6 +30,10 @@
 
 #include <atomic>
 #include <algorithm>
+#include <cstdint>
+#include <cstdio>
+#include <cwchar>
+#include <cwctype>
 #include <memory>
 #include <string>
 #include <variant>
@@ -251,6 +255,116 @@ flutter::EncodableMap ReadDeviceDetails() {
   }
   setText("network", network);
   return details;
+}
+
+std::wstring LowerCaseWide(std::wstring value) {
+  for (wchar_t& ch : value) ch = static_cast<wchar_t>(::towlower(ch));
+  return value;
+}
+
+bool ContainsWide(const std::wstring& haystack, const wchar_t* needle) {
+  return haystack.find(needle) != std::wstring::npos;
+}
+
+bool StartsWithWide(const std::wstring& value, const wchar_t* prefix) {
+  const size_t len = ::wcslen(prefix);
+  return value.size() >= len && value.compare(0, len, prefix) == 0;
+}
+
+bool IsTailnetIp(uint32_t ip) {
+  const uint32_t a = ip >> 24;
+  const uint32_t b = (ip >> 16) & 0xFFu;
+  return a == 100u && b >= 64u && b <= 127u;
+}
+
+bool IsPrivateIp(uint32_t ip) {
+  const uint32_t a = ip >> 24;
+  const uint32_t b = (ip >> 16) & 0xFFu;
+  return a == 10u || (a == 172u && b >= 16u && b <= 31u) ||
+         (a == 192u && b == 168u);
+}
+
+bool IsCommonZeroTierIp(uint32_t ip) {
+  const uint32_t a = ip >> 24;
+  const uint32_t b = (ip >> 16) & 0xFFu;
+  const uint32_t c = (ip >> 8) & 0xFFu;
+  // ZeroTier's default managed networks (10.147.16.0/20, 192.168.192.0/24).
+  return (a == 10u && b == 147u && c >= 16u && c <= 31u) ||
+         (a == 192u && b == 168u && c == 192u);
+}
+
+// Read-only IPv4 adapter probe for the connection chooser. Reports only
+// enabled, non-loopback interfaces with their locally classified kind. Never
+// touches credentials, tokens or routing configuration.
+flutter::EncodableList ProbeNetworkInterfaces() {
+  flutter::EncodableList out;
+  constexpr ULONG kFlags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST |
+                           GAA_FLAG_SKIP_DNS_SERVER;
+  ULONG size = 15000;
+  std::vector<uint64_t> buffer((size + sizeof(uint64_t) - 1) / sizeof(uint64_t));
+  ULONG err = ERROR_BUFFER_OVERFLOW;
+  for (int attempt = 0; attempt < 3; ++attempt) {
+    err = ::GetAdaptersAddresses(
+        AF_INET, kFlags, nullptr,
+        reinterpret_cast<IP_ADAPTER_ADDRESSES*>(buffer.data()), &size);
+    if (err != ERROR_BUFFER_OVERFLOW) break;
+    buffer.resize((size + sizeof(uint64_t) - 1) / sizeof(uint64_t));
+  }
+  if (err != ERROR_SUCCESS) return out;
+
+  for (auto* adapter = reinterpret_cast<IP_ADAPTER_ADDRESSES*>(buffer.data());
+       adapter != nullptr; adapter = adapter->Next) {
+    if (adapter->OperStatus != IfOperStatusUp ||
+        adapter->IfType == IF_TYPE_SOFTWARE_LOOPBACK) {
+      continue;
+    }
+    const std::wstring name = adapter->FriendlyName ? adapter->FriendlyName : L"";
+    const std::wstring desc = adapter->Description ? adapter->Description : L"";
+    const std::wstring lower_name = LowerCaseWide(name);
+    const std::wstring lower_desc = LowerCaseWide(desc);
+    if (ContainsWide(lower_name, L"loopback") || ContainsWide(lower_desc, L"loopback") ||
+        ContainsWide(lower_name, L"pseudo-interface") || ContainsWide(lower_desc, L"pseudo-interface") ||
+        ContainsWide(lower_name, L"teredo") || ContainsWide(lower_desc, L"teredo") ||
+        ContainsWide(lower_name, L"6to4") || ContainsWide(lower_desc, L"6to4") ||
+        ContainsWide(lower_name, L"isatap") || ContainsWide(lower_desc, L"isatap")) {
+      continue;
+    }
+    for (auto* unicast = adapter->FirstUnicastAddress; unicast != nullptr;
+         unicast = unicast->Next) {
+      if (!unicast->Address.lpSockaddr ||
+          unicast->Address.iSockaddrLength < sizeof(sockaddr_in)) {
+        continue;
+      }
+      const auto* sa = reinterpret_cast<const sockaddr_in*>(unicast->Address.lpSockaddr);
+      if (sa->sin_family != AF_INET) continue;
+      const uint32_t ip = ::ntohl(sa->sin_addr.S_un.S_addr);
+      // Skip unspecified, loopback, link-local and non-private/public addresses.
+      if (ip == 0 || (ip >> 24) == 127u || (ip >> 16) == 0xA9FEu ||
+          (!IsPrivateIp(ip) && !IsTailnetIp(ip))) {
+        continue;
+      }
+      std::string kind = "lan";
+      if (IsTailnetIp(ip) || ContainsWide(lower_name, L"tailscale") ||
+          ContainsWide(lower_desc, L"tailscale")) {
+        kind = "tailscale";
+      } else if (ContainsWide(lower_name, L"zerotier") ||
+                 ContainsWide(lower_desc, L"zerotier") ||
+                 StartsWithWide(lower_name, L"zt") ||
+                 StartsWithWide(lower_desc, L"zt") || IsCommonZeroTierIp(ip)) {
+        kind = "zerotier";
+      }
+      char text[INET_ADDRSTRLEN]{};
+      ::snprintf(text, sizeof(text), "%u.%u.%u.%u", ip >> 24,
+                 (ip >> 16) & 0xFFu, (ip >> 8) & 0xFFu, ip & 0xFFu);
+      flutter::EncodableMap entry{
+          {flutter::EncodableValue("name"), flutter::EncodableValue(channel_internal::Utf8(name))},
+          {flutter::EncodableValue("address"), flutter::EncodableValue(std::string(text))},
+          {flutter::EncodableValue("kind"), flutter::EncodableValue(kind)},
+      };
+      out.emplace_back(std::move(entry));
+    }
+  }
+  return out;
 }
 
 bool ReadDark(const flutter::EncodableValue* args) {
@@ -926,6 +1040,17 @@ void OpenRemoteNativePlugin::HandleMethodCall(
       auto support = ProbeVideoCodecs();
       channel_internal::OnMain([shared, support = std::move(support)]() mutable {
         shared->Success(flutter::EncodableValue(support));
+      });
+    }).detach();
+    return;
+  }
+
+  if (method == "networkInterfaces") {
+    auto shared = std::shared_ptr(std::move(result));
+    std::thread([shared] {
+      auto interfaces = ProbeNetworkInterfaces();
+      channel_internal::OnMain([shared, interfaces = std::move(interfaces)]() mutable {
+        shared->Success(flutter::EncodableValue(std::move(interfaces)));
       });
     }).detach();
     return;

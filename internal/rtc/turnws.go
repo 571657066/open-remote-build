@@ -107,19 +107,135 @@ func (d *turnWSDialer) Dial(_, _ string) (net.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	ws.SetReadLimit(turnWSMaxFrame)
 	lifeCtx, cancelLife := context.WithCancel(context.Background())
 	nc := websocket.NetConn(lifeCtx, ws, websocket.MessageBinary)
-	return &turnWSTunnelConn{Conn: nc, ws: ws, cancel: cancelLife}, nil
+	// NetConn resets the read limit to -1; install it afterwards so oversized
+	// frames are rejected just like the server's turn_ws.go bridge.
+	ws.SetReadLimit(turnWSMaxFrame)
+	return newTurnWSTunnelConn(ws, nc, cancelLife), nil
 }
 
-const turnWSMaxFrame = 64 << 10
+const (
+	turnWSMaxFrame   = 128 << 10
+	turnWSBatchMax   = 16 << 10
+	turnWSWriteQueue = 256
+)
+
+type writeReq struct {
+	p    []byte
+	done chan error
+}
 
 type turnWSTunnelConn struct {
 	net.Conn
 	ws     *websocket.Conn
 	cancel context.CancelFunc
 	once   sync.Once
+	done   chan struct{}
+	writes chan writeReq
+}
+
+func newTurnWSTunnelConn(ws *websocket.Conn, conn net.Conn, cancel context.CancelFunc) *turnWSTunnelConn {
+	c := &turnWSTunnelConn{
+		Conn:   conn,
+		ws:     ws,
+		cancel: cancel,
+		done:   make(chan struct{}),
+		writes: make(chan writeReq, turnWSWriteQueue),
+	}
+	go c.writePump()
+	return c
+}
+
+// Write queues a copy of p for the zero-sleep burst pump. The bounded queue
+// applies backpressure when the peer stalls; Close and deadlines always
+// release the caller.
+func (c *turnWSTunnelConn) Write(p []byte) (int, error) {
+	select {
+	case <-c.done:
+		return 0, net.ErrClosed
+	default:
+	}
+	if len(p) == 0 {
+		return 0, nil
+	}
+	req := writeReq{p: append([]byte(nil), p...), done: make(chan error, 1)}
+	select {
+	case c.writes <- req:
+	case <-c.done:
+		return 0, net.ErrClosed
+	}
+	select {
+	case err := <-req.done:
+		if err != nil {
+			return 0, err
+		}
+		return len(p), nil
+	case <-c.done:
+		return 0, net.ErrClosed
+	}
+}
+
+// writePump takes the first queued packet, non-blockingly drains packets that
+// are already waiting, and sends a single <=16KiB WebSocket message. With no
+// follower it flushes immediately; it never sleeps.
+func (c *turnWSTunnelConn) writePump() {
+	var pending []writeReq
+	batch := make([]byte, 0, turnWSBatchMax)
+	for {
+		if len(pending) == 0 {
+			select {
+			case req := <-c.writes:
+				pending = append(pending, req)
+			case <-c.done:
+				c.failWrites(nil, net.ErrClosed)
+				return
+			}
+		}
+		for {
+			select {
+			case req := <-c.writes:
+				pending = append(pending, req)
+			default:
+				goto flush
+			}
+		}
+	flush:
+		batch = batch[:0]
+		var inBatch []writeReq
+		for len(pending) > 0 && len(batch) < turnWSBatchMax {
+			req := &pending[0]
+			n := min(len(req.p), turnWSBatchMax-len(batch))
+			batch = append(batch, req.p[:n]...)
+			req.p = req.p[n:]
+			inBatch = append(inBatch, writeReq{done: req.done})
+			if len(req.p) == 0 {
+				pending = pending[1:]
+			}
+		}
+		_, err := c.Conn.Write(batch)
+		for _, req := range inBatch {
+			req.done <- err
+		}
+		if err != nil {
+			c.failWrites(pending, err)
+			pending = nil
+		}
+	}
+}
+
+func (c *turnWSTunnelConn) failWrites(pending []writeReq, err error) {
+	for _, req := range pending {
+		req.done <- err
+	}
+	for {
+		select {
+		case req := <-c.writes:
+			req.done <- err
+		default:
+			return
+		}
+	}
 }
 
 // LocalAddr returns a TCP address because Pion's ICE TCP relay gatherer
@@ -134,8 +250,13 @@ func (c *turnWSTunnelConn) RemoteAddr() net.Addr {
 
 func (c *turnWSTunnelConn) Close() error {
 	c.once.Do(func() {
-		_ = c.ws.CloseNow()
-		c.cancel()
+		close(c.done)
+		if c.cancel != nil {
+			c.cancel()
+		}
+		if c.ws != nil {
+			_ = c.ws.CloseNow()
+		}
 	})
 	_ = c.Conn.Close()
 	return nil

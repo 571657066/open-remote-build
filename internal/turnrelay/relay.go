@@ -122,7 +122,9 @@ func Open(config Config) (*Relay, error) {
 		return nil, err
 	}
 	portRange := &turn.RelayAddressGeneratorPortRange{RelayAddress: config.PublicIP.To4(), Address: config.RelayBind, MinPort: config.MinPort, MaxPort: config.MaxPort}
-	var generator turn.RelayAddressGenerator = portRange
+	var generator turn.RelayAddressGenerator = &sizedRelayAddressGenerator{
+		RelayAddressGenerator: portRange, minPort: config.MinPort, maxPort: config.MaxPort,
+	}
 	localIP := net.ParseIP(config.RelayBind).To4()
 	if localIP.IsUnspecified() {
 		localIP = net.IPv4(127, 0, 0, 1)

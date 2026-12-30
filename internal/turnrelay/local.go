@@ -24,7 +24,13 @@ type localRelayGenerator struct {
 func (g *localRelayGenerator) AllocatePacketConn(network string, requestedPort int) (net.PacketConn, net.Addr, error) {
 	conn, address, err := g.RelayAddressGeneratorPortRange.AllocatePacketConn(network, requestedPort)
 	if err != nil {
+		logAllocationFailure(g.MinPort, g.MaxPort, err)
 		return nil, nil, err
+	}
+	// Tune the raw UDP socket before wrapping it in localRelayConn so the
+	// WriteTo/ReadFrom/Close address rewriting stays in effect.
+	if u, ok := conn.(*net.UDPConn); ok {
+		sizeRelayUDPConn(u)
 	}
 	port := address.(*net.UDPAddr).Port // The port-range generator allocates UDP sockets.
 	local := &localRelayConn{PacketConn: conn, generator: g, port: port}

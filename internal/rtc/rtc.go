@@ -36,7 +36,11 @@ func ConfigureNomination(se *webrtc.SettingEngine, msg sigproto.Message, account
 		initialNetwork(se, !msg.RelayOnly && len(msg.ICEServers) > 0)
 	}
 	if msg.Trickle && !msg.Handoff {
-		filterPaths(se)
+		if msg.RelayOnly && NeedsTurnWSTunnel(msg.ICEServers) {
+			limitTurnWSPaths(se)
+		} else {
+			filterPaths(se)
+		}
 	}
 	if account && msg.ICERestart {
 		// Recover a lost initial handshake flight without waiting a full second.

@@ -10,6 +10,19 @@ import '../../strings.dart';
 
 const sessionFrameRates = [30, 45, 60, 90, 120, 144, 165, 240];
 
+/// Frame rates offered by the desktop control centre, before capping by the
+/// remote display's refresh rate.
+const controlCenterFrameRates = [15, 30, 45, 60, 90];
+
+/// Frame rates the control centre may offer, capped by [maxRefreshRate] in Hz.
+/// The 0.5 Hz tolerance accepts nominal 60 Hz panels reporting 59.94 Hz.
+/// When the remote has not reported a refresh rate, keep all rates.
+List<int> frameRateChoices(double? maxRefreshRate) => maxRefreshRate == null
+    ? controlCenterFrameRates
+    : controlCenterFrameRates
+        .where((fps) => fps <= maxRefreshRate + 0.5)
+        .toList();
+
 /// Frame rate a phone session starts with: the highest of [sessionFrameRates]
 /// the display can show ([screenRefreshRate], 0 when unknown), at least 60.
 int defaultSessionFrameRate(double screenRefreshRate) {
@@ -626,6 +639,18 @@ class RemoteStats {
   /// The remote screen's resolutions and the one in use.
   final List<RemoteDisplayMode> modes;
   final String? mode;
+
+  /// Highest refresh rate reported across the remote display modes, in Hz.
+  /// Null when the remote has not reported any refresh rates.
+  double? get maxRefreshRate {
+    var milliHz = 0;
+    for (final displayMode in modes) {
+      for (final rate in displayMode.refreshRates) {
+        if (rate > milliHz) milliHz = rate;
+      }
+    }
+    return milliHz > 0 ? milliHz / 1000 : null;
+  }
 
   /// When the picture first streamed.
   final DateTime? since;

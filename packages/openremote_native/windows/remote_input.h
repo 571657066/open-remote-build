@@ -295,6 +295,21 @@ class RemoteInput {
     }
   }
 
+  // Left/right modifiers need distinct scan codes and E0 extension bits;
+  // MapVirtualKeyW without _EX cannot distinguish them. Keep an explicit
+  // table so injection does not depend on the active keyboard layout or IME.
+  static bool ModifierScan(WORD code, WORD* scan, bool* extended) {
+    switch (code) {
+      case VK_LSHIFT: *scan = 0x2A; *extended = false; return true;
+      case VK_RSHIFT: *scan = 0x36; *extended = false; return true;
+      case VK_LCONTROL: *scan = 0x1D; *extended = false; return true;
+      case VK_RCONTROL: *scan = 0x1D; *extended = true; return true;
+      case VK_LMENU: *scan = 0x38; *extended = false; return true;
+      case VK_RMENU: *scan = 0x38; *extended = true; return true;
+      default: return false;
+    }
+  }
+
   void Key(WORD code, bool down) {
     if (!down && keys_.count(code) == 0) return;
     INPUT input{};
@@ -314,8 +329,16 @@ class RemoteInput {
       if (code == kNumpadEnter) {
         scan = 0x1C;
         extended = true;
-      } else {
-        scan = static_cast<WORD>(::MapVirtualKeyW(code, MAPVK_VK_TO_VSC) & 0xFF);
+      } else if (!ModifierScan(code, &scan, &extended)) {
+        // MAPVK_VK_TO_VSC_EX encodes the E0 prefix in the high byte; SendInput
+        // takes only the 8-bit scan code in wScan plus KEYEVENTF_EXTENDEDKEY.
+        const UINT mapped = ::MapVirtualKeyW(code, MAPVK_VK_TO_VSC_EX);
+        if (mapped >= 0xE000 && mapped <= 0xE0FF) {
+          scan = static_cast<WORD>(mapped & 0xFF);
+          extended = true;
+        } else if (mapped < 0x100) {
+          scan = static_cast<WORD>(mapped);
+        }
       }
       if (scan != 0) {
         input.ki.wVk = 0;
@@ -324,7 +347,7 @@ class RemoteInput {
         if (extended) input.ki.dwFlags |= KEYEVENTF_EXTENDEDKEY;
       } else {
         input.ki.wVk = code;
-        input.ki.wScan = static_cast<WORD>(::MapVirtualKeyW(code, MAPVK_VK_TO_VSC) & 0xFF);
+        input.ki.wScan = static_cast<WORD>(::MapVirtualKeyW(code, MAPVK_VK_TO_VSC_EX) & 0xFF);
         input.ki.dwFlags = down ? 0 : KEYEVENTF_KEYUP;
         if (extended) input.ki.dwFlags |= KEYEVENTF_EXTENDEDKEY;
       }

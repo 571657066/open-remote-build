@@ -11,6 +11,7 @@ import (
 	"net"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	sigproto "github.com/pepedd864/open-remote/internal/signal/proto"
@@ -45,14 +46,47 @@ func usableInterface(name string) bool {
 }
 func usableIP(ip net.IP) bool { return ip.IsLoopback() || ip.IsGlobalUnicast() }
 
+var routedInterfaceFilter = routedInterfaces
+
 // LimitPaths applies the remote-desktop interface and IP filters and the
 // short STUN gather timeout to side channels (terminal, file transfer) that
-// wait for complete gathering before answering.
-func LimitPaths(se *webrtc.SettingEngine) { filterPaths(se) }
+// wait for complete gathering before answering. Callers in a pure TCP/WS
+// tunnel session may pass the accepted ICE servers so only one local IPv4
+// bind address is used for the proxied TURN allocation.
+func LimitPaths(se *webrtc.SettingEngine, servers ...sigproto.ICEServer) {
+	if len(servers) > 0 && NeedsTurnWSTunnel(servers) {
+		limitTurnWSPaths(se)
+		return
+	}
+	filterPaths(se)
+}
 
 func filterPaths(se *webrtc.SettingEngine) {
-	se.SetInterfaceFilter(routedInterfaces())
+	se.SetInterfaceFilter(routedInterfaceFilter())
 	se.SetIPFilter(usableIP)
+	se.SetSTUNGatherTimeout(900 * time.Millisecond)
+}
+
+// limitTurnWSPaths keeps only the first eligible local IPv4 address so a
+// TURN TCP proxy dial fires once per peer connection instead of once per
+// interface. Pion's relay gatherer uses ipFilter when building bindAddrs.
+func limitTurnWSPaths(se *webrtc.SettingEngine) {
+	se.SetInterfaceFilter(routedInterfaceFilter())
+	var mu sync.Mutex
+	var chosen net.IP
+	se.SetIPFilter(func(ip net.IP) bool {
+		v4 := ip.To4()
+		if v4 == nil || !usableIP(v4) {
+			return false
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if chosen == nil {
+			chosen = append(net.IP(nil), v4...)
+			return true
+		}
+		return v4.Equal(chosen)
+	})
 	se.SetSTUNGatherTimeout(900 * time.Millisecond)
 }
 

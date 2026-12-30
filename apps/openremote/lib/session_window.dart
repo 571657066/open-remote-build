@@ -17,6 +17,7 @@ import 'package:openremote_ui/openremote_ui.dart';
 
 import 'awdl_notice.dart';
 import 'chrome.dart';
+import 'connection_choice.dart';
 import 'ctl/session_control.dart';
 import 'device_update_ui.dart';
 import 'file_transfer/file_transfer_page.dart';
@@ -93,6 +94,7 @@ Future<void> openRemoteSession(
   MockDevice device, {
   bool view = false,
   QuickLaunchApp? launchApp,
+  bool allowChoice = true,
 }) async {
   if (!device.supportsRemoteControl) return;
   if (AWDLGuide.supported) {
@@ -101,9 +103,23 @@ Future<void> openRemoteSession(
   }
   final connectionClock = SessionDiagnostics.enabled ? (Stopwatch()..start()) : null;
   final g = AppScope.of(context);
+  // Quick launch (launchApp) and programmatic control keep the existing
+  // direct-first behaviour without an interactive prompt.
+  ConnectionMode? force;
+  if (allowChoice && launchApp == null) {
+    final choice = await chooseConnectionMode(context, g, device);
+    if (!context.mounted || choice.cancelled) return;
+    force = choice.mode;
+  }
   final appearance = g.appearance;
   final phone = context.or.metrics.isMobileLayout;
-  final remote = remoteTargetFor(g, device, view: view, launchApp: launchApp);
+  final remote = remoteTargetFor(
+    g,
+    device,
+    view: view,
+    launchApp: launchApp,
+    force: force,
+  );
   if (remote == null && (g.connected || g.supportsLan)) {
     showOUToast(
       context,
@@ -530,16 +546,27 @@ Future<void> openDeviceFiles(
 }
 
 /// Prefer an authenticated local route. Only the account route carries an unlock owner.
+///
+/// [force] overrides the default LAN-first preference with an explicitly chosen
+/// connection tier: any direct tier uses the existing `lan:` helper route, while
+/// [ConnectionMode.relay] forces the account route with `relayOnly: true`.
 RemoteTarget? remoteTargetFor(
   AppState g,
   MockDevice device, {
   bool view = false,
   QuickLaunchApp? launchApp,
+  ConnectionMode? force,
 }) {
-  if (g.supportsLan &&
-      g.useLan(device.id) &&
-      device.remote != null &&
-      !device.isThis) {
+  final direct = force?.isDirect ?? true;
+  final useDirect = direct
+      ? (force != null
+          ? g.supportsLan &&
+              g.lan.access(device.id) != null &&
+              device.remote != null &&
+              !device.isThis
+          : g.useLan(device.id))
+      : false;
+  if (useDirect) {
     return RemoteTarget(
       server: g.lan.origin,
       token: g.lan.access(device.id)!,
@@ -570,7 +597,7 @@ RemoteTarget? remoteTargetFor(
     unlockOwner: session.user,
     launchApp: launchApp,
     mode: view ? 'view' : 'control',
-    relayOnly: g.preferRelay,
+    relayOnly: force == ConnectionMode.relay || g.preferRelay,
     platform: device.remote!.platform,
   );
 }

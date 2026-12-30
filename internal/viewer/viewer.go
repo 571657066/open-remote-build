@@ -638,7 +638,7 @@ func (s *viewerSession) createInitialPeer() error {
 	rtc.ConfigureRestartChecks(&se, s.accepted.ICERestart)
 	rtc.ConfigureNomination(&se, s.accepted, s.canRejoin)
 	if s.accepted.Handoff {
-		rtc.ConfigureHandoff(&se, s.accepted.RelayOnly)
+		rtc.ConfigureHandoff(&se, s.accepted.RelayOnly, s.accepted.ICEServers)
 	}
 	rtc.RestrictLAN(&se, s.accepted)
 	config := rtc.PeerConfig(s.accepted)

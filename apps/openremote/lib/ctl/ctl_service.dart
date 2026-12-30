@@ -143,7 +143,7 @@ class CtlService {
     final context = rootNavigatorKey.currentContext;
     if (context == null) throw CtlError('主窗口还没准备好');
     final view = args['view'] == true;
-    unawaited(openRemoteSession(context, device, view: view));
+    unawaited(openRemoteSession(context, device, view: view, allowChoice: false));
     if (args['wait'] == false) return {'device': device.id, 'phase': 'starting'};
     final timeout = Duration(seconds: (args['timeout'] as num?)?.toInt() ?? 30);
     final deadline = DateTime.now().add(timeout);

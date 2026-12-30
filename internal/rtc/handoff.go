@@ -9,14 +9,19 @@ import (
 	"context"
 	"time"
 
+	sigproto "github.com/pepedd864/open-remote/internal/signal/proto"
 	"github.com/pion/webrtc/v4"
 )
 
 // These settings are negotiated only for mobile account sessions. A usable
 // TURN pair need not wait for a direct path. Pion can later nominate a
 // better validated pair without switching DTLS, media tracks or channels.
-func ConfigureHandoff(se *webrtc.SettingEngine, relayOnly bool) {
-	filterPaths(se)
+func ConfigureHandoff(se *webrtc.SettingEngine, relayOnly bool, servers []sigproto.ICEServer) {
+	if relayOnly && NeedsTurnWSTunnel(servers) {
+		limitTurnWSPaths(se)
+	} else {
+		filterPaths(se)
+	}
 	se.SetRelayAcceptanceMinWait(0)
 	// A successful reflexive check can precede host/host by one LAN
 	// round trip. Keep relay immediately eligible for a cellular restart.
