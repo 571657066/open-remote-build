@@ -74,7 +74,47 @@ extension LanState on AppState {
     lan.handoffEnded = (ref) {
       if (_handoff?.ref == ref) _answerHandoff('deny');
     };
+    lan.onReady = _startVpnProbing;
     unawaited(lan.start(prefs, client.device!));
+    if (lan.ready) _startVpnProbing();
+  }
+
+  /// Probes online Tailscale peers on the known devices' stable LAN ports so
+  /// a paired peer whose saved address went stale (network/VPN change) still
+  /// comes online and is offered as a direct route. The CLI is queried at
+  /// most every 10 s; without Tailscale this is a no-op.
+  void _startVpnProbing() {
+    if (_disposed || _quitting) return;
+    unawaited(_refreshVpnTargets(force: true));
+    _vpnProbeTimer?.cancel();
+    _vpnProbeTimer = Timer.periodic(
+      const Duration(seconds: 10),
+      (_) => unawaited(_refreshVpnTargets()),
+    );
+  }
+
+  Future<void> _refreshVpnTargets({bool force = false}) async {
+    if (_disposed || _quitting || !supportsLan || !lan.ready) return;
+    final now = DateTime.now();
+    if (!force && now.difference(_vpnProbeAt) < const Duration(seconds: 9)) return;
+    _vpnProbeAt = now;
+    final ids = <String>{
+      ...lan.paired.keys,
+      for (final d in _remoteDevices)
+        if (!d.isThis && d.remote != null) d.id,
+    };
+    if (ids.isEmpty) return;
+    final peers = await tailnetPeerAddresses();
+    if (_disposed || _quitting) return;
+    if (peers.isEmpty) {
+      lan.setExtraTargets(const []);
+      return;
+    }
+    final ports = <int>{for (final id in ids) ...lanPortCandidates(id)};
+    lan.setExtraTargets([
+      for (final ip in peers)
+        for (final port in ports) '$ip:$port',
+    ]);
   }
 
   Future<LanJson?> _serveLan(LanPeer peer, String op, String ref) async {
@@ -327,6 +367,9 @@ extension LanState on AppState {
   }
 
   void _stopLanWorkers() {
+    _vpnProbeTimer?.cancel();
+    _vpnProbeTimer = null;
+    _vpnProbeAt = DateTime.fromMillisecondsSinceEpoch(0);
     _answerHandoff('deny');
     final h = _lanHost;
     if (h != null) {

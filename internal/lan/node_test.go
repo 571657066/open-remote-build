@@ -343,3 +343,35 @@ func TestRun(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestHostPortCandidates(t *testing.T) {
+	cases := []struct {
+		id   string
+		want [3]int
+	}{
+		// Must match Dart lanPortCandidates (test/lan_vpn_test.dart).
+		{"d134c835bbaa42e6331bc10d4989dfce", [3]int{47122, 47123, 47124}},
+		{"0123456789abcdef0123456789abcdef", [3]int{47325, 47326, 47327}},
+		{"abcdefabcdefabcdefabcdefabcdefab", [3]int{47697, 47698, 47699}},
+	}
+	for _, tc := range cases {
+		if got := hostPortCandidates(tc.id); got != tc.want {
+			t.Fatalf("hostPortCandidates(%q) = %v, want %v", tc.id, got, tc.want)
+		}
+	}
+	// The sequence stays stable, unique and inside 47000..47999 even at the wrap.
+	for _, id := range []string{"", "ffffffffffffffffffffffffffffffff", "00000000000000000000000000000000"} {
+		got := hostPortCandidates(id)
+		if got[0] < 47000 || got[0] > 47999 {
+			t.Fatalf("port out of range: %v", got)
+		}
+		if got[0] == got[1] || got[1] == got[2] || got[0] == got[2] {
+			t.Fatalf("ports not unique: %v", got)
+		}
+		for i := 1; i < 3; i++ {
+			if got[i] != 47000+(got[i-1]-47000+1)%1000 {
+				t.Fatalf("not consecutive: %v", got)
+			}
+		}
+	}
+}

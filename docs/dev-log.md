@@ -183,3 +183,17 @@
 - T7 交付：提交 db578e6（40 文件，决策 #21 服务端 + #22 本批，排除 generated registrant/fnosgw.go 换行符标记/未跟踪 open-remote.exe），推送构建仓库 571657066/open-remote-build master（e630463..db578e6），Windows 出包 run 52778396621 success（head_sha db578e6）。下载 artifact 73 条目重打 `OpenRemote-Tailscale-Win64.zip`（48453567 B，75 条目，含 install-lock-service.bat 与说明 txt），三构件均更新且与产物逐字节一致：app.so 722ea002 / open-remote.exe 6c118a95 / openremote_native_plugin.dll 644ae059 / OpenRemote.exe f6e5cf43；本地 `OpenRemote-Tailscale-Win64\` 目录已就地覆盖为新版。FPK 2.1.7 零重打、服务端下发策略零改动。过程坑：重打脚本读写同一 zip 致 BadZipFile，改从本地目录 extras 副本一次性读全后重打成功
 - 现场待验证（用户）：四档连接方式选择器（局域网/Tailscale/ZeroTier/经nas中转，直连优先）、控制中心不可用项置灰无说明 + 设置检测详情、右 Shift+1 输出 `!`、B1-B3 纯 TCP 隧道 WS 隧道数回落与四症状改善
 - 执行模式：标准模式（分工 deepseek-v4-pro-planner 思考 + hy3-implementer 实施）；换路次数 0；遗留基线失败集合不变（mobile2/qr1/release_updates5）
+
+## [2026-12-31 00:30] 决策 #23（第 2 轮现场问题）— 连接选项不弹 / 右Shift+1 / 编码标签 / 色彩与渲染与 TCP 延迟
+- 分工（用户点名，后续每次追问固定）：思考=deepseek-v4-pro-planner；实施=hy3-implementer；标准模式
+- 现场根因核实（本机实测）：
+  1. 连接选项不弹：本机 `%APPDATA%/org.openremote/Open Remote/shared_preferences.json` 已配对 `PC-20261011KSDE`，保存地址 `172.23.0.102:9193`（ping 不通，旧网段/旧随机端口）；本机 Tailscale=100.66.166.103，对端 Tailscale 在线 100.97.188.65，但 app 只认 mDNS/已配对地址 → lanReachable=false → 仅中转一档不弹选择器。修复：LAN helper 监听端口按设备 id 确定性推导（`internal/lan/node.go` hostPortCandidates FNV-1a→47000..47999 连续 3 个，回退 :0）；Dart 新增 `lan_vpn*.dart`（同一端口推导 + `tailscale status --json` 枚举在线桌面对端 IPv4）；`state_lan` 每 10s 以「tailnet 对端 IP × 已知设备 id 端口」调 `lan.setExtraTargets` → helper probe → paired 地址/lastSeen 刷新 → 直连档出现
+  2. 右 Shift+1：实机 SendInput 实测被控端 scancode 注入（`0x36`+`0x02`）在 Windows 文本框中能输出 `!` → 注入侧无问题；根因在控制端采集：`keyboard_hook.h` 把修饰键放行给系统由 Flutter 转交，可能被 IME/焦点吞掉。修复：钩子用 scan code 区分左右并主动上报 `ShiftLeft/ShiftRight/...`（仅状态变化上报，仍返回 false 放行给系统），`Mods()` 增 `Held()` 合并 down_；Dart `_key` 在 `_hooked` 时忽略 Flutter 重复修饰键
+  3. 编码标签不一致：右行 subtitle 用 `stats.codec`（实际协商编码）而左菜单勾选用 `stats.codecPreference`（保存偏好）；修复：新增 `videoCodecShortcut`，按偏好显示，自动时追加实际编码（如「自动 · H.265」），control_center 与 phone_session_panels 共用
+  4. 色彩挡位/桌面与渲染方式/TCP 延迟：交 deepseek-v4-pro-planner 出评估与可落地切片（约束：服务端/FPK 2.1.7 不改，仅客户端）
+- 现场告知：被控 PC 也必须更新到新包，Tailscale 直连与右 Shift 修复才生效（确定端口/注入代码都在被控端运行）
+- 实施（切片 A，hy3-implementer）：`keyboard_hook.h` 新增 `ModifierName`（VK 优先、generic 用 scanCode==0x36 / extended 区分左右）与 `Held()`，`Take()` 对纯修饰键「按下仅首次上报、抬起总是上报」并仍 `return false` 放行给系统；`remote_screen_input.dart` `_key()` 在 `_hooked` 时忽略 Flutter 重复修饰键；`keyboard_test.dart` 补 ShiftRight+Digit1 回归用例。主代理补充：抬起无条件上报，避免钩子启动前已按下的修饰键在远端卡住
+- 实施（切片 B，hy3-implementer）：新增 `test/lan_vpn_test.dart`(8 用例：端口向量与 Go 一致/回绕/连续/稳定；tailscale status 解析只取在线桌面端 IPv4)、`test/codec_label_test.dart`(7 用例：自动·H.265/自动/固定码/backend/color stream/pending)
+- 回归修复：VPN 探测 Timer 泄漏（`fnos_login_form_test` 2 条 timersPending）→ `LanDirectory.onReady` 回调仅在 helper ready 后启动周期探测，`_stopLanWorkers` 取消
+- QA：flutter analyze No issues found!；相关测试 88 passed；全量 +467 -8（失败集合与基线 mobile2/qr1/release_updates5 一致）；Go `./internal/lan/...` 通过 + go vet 通过
+- 第4条评估（deepseek-v4-pro-planner，`.scratch/round2-issues/brainstorm-item4.md`、`plan-item4.md`）：(a) 色彩挡位 常规/4:4:4/HDR10 已够用，新增挡位收益近零且需改两端四条链路 → 不加；(b) 采集/硬编/传输/硬解/渲染全链路已高度优化（用户 localCursor=true/smooth=false/qualityLocked=true），剩余项收益不确定或高风险 → 不改；(c) 纯中转延迟地板=两段互联网 RTT 之和，最大杠杆是修好连接选择走直连；剩余客户端微调（C1 BWE 隧道感知 / C2 关键帧突发 / C3 NACK-FEC 收紧）需实机遥测（T0）数据支撑，本轮不盲改

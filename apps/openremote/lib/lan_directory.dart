@@ -119,6 +119,8 @@ class LanDirectory with WidgetsBindingObserver {
   static const _store = 'lan.pairs.v1', _share = 'lan.visible.v1';
   final paired = <String, LanPeer>{}, seen = <String, LanPeer>{};
   final _manual = <String>{};
+  // VPN peers found outside mDNS (Tailscale/ZeroTier); probed like mDNS results.
+  final _extra = <String>{};
   String? _requestedAddress;
   Timer? _addressTimeout;
   final _addresses = <String>{};
@@ -129,6 +131,9 @@ class LanDirectory with WidgetsBindingObserver {
   String? question;
   Future<bool> Function(LanPeer, String, bool)? confirm;
   VoidCallback? dismiss;
+  /// Called after the helper reports ready: the state layer starts probing
+  /// VPN peers (Tailscale) from here, so nothing runs while it is unavailable.
+  VoidCallback? onReady;
   VoidCallback? pairingFailed;
   void Function(String address, String reason)? probeFailed;
   void Function(String, String)? prepare;
@@ -201,6 +206,7 @@ class LanDirectory with WidgetsBindingObserver {
     paired.clear();
     seen.clear();
     _manual.clear();
+    _extra.clear();
     _addresses.clear();
     origin = '';
     hostToken = '';
@@ -481,6 +487,7 @@ class LanDirectory with WidgetsBindingObserver {
         unawaited(_discover());
         _poll?.cancel();
         _poll = Timer.periodic(const Duration(seconds: 10), (_) => _probe());
+        onReady?.call();
       case 'seen':
         final p = LanPeer.parse(e['device']);
         if (p == null || p.id == _device.id || !p.desktop) return;
@@ -718,6 +725,18 @@ class LanDirectory with WidgetsBindingObserver {
     changed();
   }
 
+  /// VPN peers discovered outside mDNS (for example over Tailscale): the
+  /// controller probes them exactly like mDNS results, so a paired peer's
+  /// saved address refreshes to its current tailnet address and port.
+  void setExtraTargets(Iterable<String> addresses) {
+    final next = addresses.take(64).toSet();
+    if (next.length == _extra.length && next.containsAll(_extra)) return;
+    _extra
+      ..clear()
+      ..addAll(next);
+    _probe();
+  }
+
   void refresh() {
     if (_closed || !_foreground || searching) return;
     if (active) {
@@ -766,6 +785,7 @@ class LanDirectory with WidgetsBindingObserver {
     if (expired.isNotEmpty) changed();
     final targets = {
       ..._manual,
+      ..._extra,
       for (final p in paired.values)
         if (p.address != null) p.address!,
       for (final svc in _search?.services ?? const <nsd.Service>[])

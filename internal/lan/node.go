@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"io"
 	"math/big"
 	"net"
@@ -502,6 +503,39 @@ func Run(parent context.Context, in io.Reader, out io.Writer) error {
 func RunController(parent context.Context, in io.Reader, out io.Writer) error {
 	return run(parent, in, out, false)
 }
+// hostPortCandidates is the stable port sequence the LAN listener prefers for
+// a device: derived from its id so a paired peer's saved address (and a VPN
+// peer found through Tailscale/ZeroTier) keeps reaching this helper across
+// restarts. The controller derives the same sequence from the peer's device id
+// (Dart lanPortCandidates); the helper falls back to an ephemeral port only
+// when all three candidates are taken.
+func hostPortCandidates(id string) [3]int {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(id))
+	base := int(h.Sum32()%1000) + 47000
+	var out [3]int
+	for i := range out {
+		out[i] = 47000 + (base-47000+i)%1000
+	}
+	return out
+}
+
+func listenHostPort(id string) (net.Listener, error) {
+	var lastErr error
+	for _, port := range hostPortCandidates(id) {
+		l, err := net.Listen("tcp4", fmt.Sprintf("0.0.0.0:%d", port))
+		if err == nil {
+			return l, nil
+		}
+		lastErr = err
+	}
+	l, err := net.Listen("tcp4", "0.0.0.0:0")
+	if err != nil {
+		return nil, lastErr
+	}
+	return l, nil
+}
+
 func run(parent context.Context, in io.Reader, out io.Writer, allowHost bool) error {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
@@ -531,7 +565,7 @@ func run(parent context.Context, in io.Reader, out io.Writer, allowHost bool) er
 	port := 0
 	slots := make(chan struct{}, 32)
 	if allowHost && init.Host {
-		l, err := net.Listen("tcp4", "0.0.0.0:0")
+		l, err := listenHostPort(n.self.ID)
 		if err != nil {
 			return err
 		}

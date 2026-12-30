@@ -289,6 +289,10 @@ extension _RemoteScreenInput on RemoteScreenState {
 
   KeyEventResult _key(FocusNode node, KeyEvent e) {
     final code = remoteKeyCode(e.physicalKey);
+    // 钩子激活时修饰键由钩子上报，忽略 Flutter 的重复事件。
+    if (_hooked && code != null && KeyMods.of(code) != 0) {
+      return KeyEventResult.handled;
+    }
     // The desktop hook receives the real press and release. macOS can also
     // deliver synthesized Flutter events when the Caps Lock state changes.
     if (code == 'CapsLock' && ORKeyboardHook.supported && defaultTargetPlatform != TargetPlatform.linux) {

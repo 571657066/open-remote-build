@@ -849,7 +849,7 @@ class _OperationsSheet extends StatelessWidget {
           ),
           row(
             s.videoCodec,
-            text: stats.codecPending ? '…' : videoCodecLabel(stats.codec, s),
+            text: videoCodecShortcut(stats, s),
             enabled: !hdr && stats.codecOptions.isNotEmpty,
             onTap: () => open(_SessionPanel.codec),
           ),

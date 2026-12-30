@@ -27,6 +27,7 @@ import 'host_name.dart';
 import 'mock.dart';
 import 'fnos_gateway.dart';
 import 'lan_directory.dart';
+import 'lan_vpn.dart';
 import 'network_path.dart';
 import 'logging/app_logger.dart';
 import 'logging/environment.dart' show denied, logSessionStart;
@@ -231,6 +232,8 @@ class AppState extends ChangeNotifier {
   // Incoming sessions (desktop host).
   bool _askingLan = false;
   late final lan = LanDirectory(_notify);
+  Timer? _vpnProbeTimer;
+  DateTime _vpnProbeAt = DateTime.fromMillisecondsSinceEpoch(0);
   ORRemoteHost? _lanHost, _receivingHost;
   Completer<void>? _lanHostReleased;
   ({String ref, String id, IncomingRequest request, Completer<String> decision})? _handoff;

@@ -8,12 +8,14 @@
 // takes keys before the system's own shortcuts (Win, Alt+Tab, Ctrl+Esc,
 // Alt+F4 …) and hands them to Dart instead.
 //
-// Shift, Ctrl and Alt themselves still reach the window (Flutter tracks
-// them); Win and every other key are taken. Exceptions are left to the
-// system; one that needs Win (Win+D) gets an injected Win press first, as
-// Win itself was taken. The hook is only installed while the window is in
-// front: losing it unhooks at once and tells Dart (`active: false`) so the
-// remote releases every key. Platform thread only.
+// Shift, Ctrl and Alt are reported to Dart as well, keeping their left and
+// right identity (the remote needs the modifier, and the window may not
+// deliver it when the IME takes the focus); they still reach the window, as
+// Flutter tracks them too. Win and every other key are taken. Exceptions are
+// left to the system; one that needs Win (Win+D) gets an injected Win press
+// first, as Win itself was taken. The hook is only installed while the window
+// is in front: losing it unhooks at once and tells Dart (`active: false`) so
+// the remote releases every key. Platform thread only.
 #ifndef OPENREMOTE_NATIVE_KEYBOARD_HOOK_H_
 #define OPENREMOTE_NATIVE_KEYBOARD_HOOK_H_
 
@@ -146,7 +148,7 @@ class KeyboardHook {
 
   static bool IsWin(DWORD vk) { return vk == VK_LWIN || vk == VK_RWIN; }
 
-  // Ctrl, Alt, Shift (and the generic codes): left to the window.
+  // Ctrl, Alt, Shift (and the generic codes): left to the window, reported.
   static bool IsPlainModifier(DWORD vk) {
     switch (vk) {
       case VK_SHIFT: case VK_LSHIFT: case VK_RSHIFT:
@@ -157,11 +159,43 @@ class KeyboardHook {
     return false;
   }
 
+  // A modifier's `KeyboardEvent.code` name, keeping left and right apart.
+  // The generic codes have no side of their own: the scan code of Shift and
+  // the extended flag of Ctrl/Alt tell them apart.
+  static std::string ModifierName(DWORD vk, DWORD scan, bool extended) {
+    switch (vk) {
+      case VK_LSHIFT: return "ShiftLeft";
+      case VK_RSHIFT: return "ShiftRight";
+      case VK_LCONTROL: return "ControlLeft";
+      case VK_RCONTROL: return "ControlRight";
+      case VK_LMENU: return "AltLeft";
+      case VK_RMENU: return "AltRight";
+      case VK_SHIFT: return scan == 0x36 ? "ShiftRight" : "ShiftLeft";
+      case VK_CONTROL: return extended ? "ControlRight" : "ControlLeft";
+      case VK_MENU: return extended ? "AltRight" : "AltLeft";
+    }
+    return std::string();
+  }
+
+  // Whether a modifier is held: the system's own state first, then what the
+  // hook saw. The generic codes also accept either of their two keys, as a
+  // modifier whose press the hook missed still counts.
+  bool Held(DWORD vk) const {
+    if (::GetAsyncKeyState(vk) & 0x8000) return true;
+    if (down_.count(vk) > 0) return true;
+    switch (vk) {
+      case VK_SHIFT: return down_.count(VK_LSHIFT) > 0 || down_.count(VK_RSHIFT) > 0;
+      case VK_CONTROL: return down_.count(VK_LCONTROL) > 0 || down_.count(VK_RCONTROL) > 0;
+      case VK_MENU: return down_.count(VK_LMENU) > 0 || down_.count(VK_RMENU) > 0;
+    }
+    return false;
+  }
+
   int Mods() const {
     int mods = 0;
-    if (::GetAsyncKeyState(VK_CONTROL) & 0x8000) mods |= 1;
-    if (::GetAsyncKeyState(VK_MENU) & 0x8000) mods |= 2;
-    if (::GetAsyncKeyState(VK_SHIFT) & 0x8000) mods |= 4;
+    if (Held(VK_CONTROL)) mods |= 1;
+    if (Held(VK_MENU)) mods |= 2;
+    if (Held(VK_SHIFT)) mods |= 4;
     if (down_.count(VK_LWIN) || down_.count(VK_RWIN) || win_injected_) mods |= 8;
     return mods;
   }
@@ -180,10 +214,29 @@ class KeyboardHook {
     if (k.flags & LLKHF_INJECTED) return false;
     if (::GetForegroundWindow() != Window()) return false;
     const DWORD vk = k.vkCode;
-    if (IsPlainModifier(vk)) return false;
-    const std::string name = Name(vk, (k.flags & LLKHF_EXTENDED) != 0);
+    const bool extended_key = (k.flags & LLKHF_EXTENDED) != 0;
+    const bool plain_modifier = IsPlainModifier(vk);
+    const std::string name = plain_modifier ? ModifierName(vk, k.scanCode, extended_key)
+                                            : Name(vk, extended_key);
     if (name.empty()) return false;
     const bool down = wparam == WM_KEYDOWN || wparam == WM_SYSKEYDOWN;
+    if (plain_modifier) {
+      // Presses are reported once (a held modifier repeats); a release is
+      // always reported so a key pressed before the hook started cannot stay
+      // stuck on the remote. Still left to the system (Dart drops the
+      // window's own copy of a modifier while the hook is on).
+      if (down && down_.count(vk) > 0) return false;
+      if (down) {
+        down_.insert(vk);
+      } else {
+        down_.erase(vk);
+      }
+      Emit(Map{{Value("kind"), Value("key")},
+               {Value("code"), Value(name)},
+               {Value("down"), Value(down)},
+               {Value("repeat"), Value(false)}});
+      return false;
+    }
     if (!down && passed_.erase(vk)) return false;
     if (down && passed_.count(vk)) return false;
     if (IsWin(vk) && !down && win_injected_) {

@@ -363,6 +363,23 @@ String videoEncoderLabel(String choice, S s) {
   };
 }
 
+/// Control-centre subtitle for 视频编码: follows the saved preference so the
+/// row agrees with the checked menu item. For 自动 the negotiated codec is
+/// appended (for example `自动 · H.265`) so both facts stay visible.
+String videoCodecShortcut(RemoteStats stats, S s) {
+  if (stats.codecPending) return '…';
+  if (stats.usesColorStream) return videoCodecLabel(stats.codec, s);
+  final pref = stats.codecPreference;
+  final (codec, backend) = splitVideoChoice(pref);
+  if (codec == 'auto' || codec.isEmpty) {
+    final active = stats.codec;
+    return active == null || active == 'auto'
+        ? s.auto
+        : '${s.auto} · ${videoCodecLabel(active, s)}';
+  }
+  return backend == null ? videoCodecLabel(codec, s) : videoEncoderLabel(pref, s);
+}
+
 String videoDecoderLabel(String choice, S s) {
   final (codec, way) = splitVideoChoice(choice);
   final name = videoCodecLabel(codec, s);

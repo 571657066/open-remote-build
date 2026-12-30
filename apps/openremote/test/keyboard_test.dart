@@ -177,6 +177,22 @@ void main() {
       expect(p.handle('Backslash', down: true), isA<SendKey>());
     });
 
+    test('a right Shift is sent first and held for the key it modifies', () {
+      final p = _pipe();
+      expect(p.handle('ShiftRight', down: true), isA<SendKey>());
+      expect(p.handle('Digit1', down: true), isA<SendKey>());
+      // Shift+1 on the remote: the right Shift must already be held there.
+      expect(p.mods & KeyMods.shift, isNot(0));
+      expect(_sent(p, [('Digit1', false), ('ShiftRight', false)]),
+          ['-Digit1', '-ShiftRight']);
+      expect(p.mods, 0);
+    });
+
+    test('both Shifts count as the one shift modifier', () {
+      expect(KeyMods.of('ShiftRight'), KeyMods.shift);
+      expect(KeyMods.of('ShiftLeft'), KeyMods.shift);
+    });
+
     test('reset forgets held keys', () {
       final p = _pipe();
       p.handle('MetaLeft', down: true);

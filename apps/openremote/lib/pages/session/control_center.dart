@@ -374,7 +374,7 @@ class RemoteQualityMenu {
       const ORMenuDivider(),
       ORMenuItem(
         label: s.videoCodec,
-        shortcut: stats.codec == null ? null : videoCodecLabel(stats.codec, s),
+        shortcut: videoCodecShortcut(stats, s),
         badge: stats.codecPending ? '…' : null,
         enabled: !hdr && !busy && stats.codecOptions.isNotEmpty,
         children: [
