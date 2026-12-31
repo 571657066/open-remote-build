@@ -35,8 +35,10 @@ bool _isIpv4(String raw) {
 }
 
 /// Online, desktop peers from `tailscale status --json`: their first IPv4
-/// tailnet address, excluding this machine and phones (which are not hosts).
-List<String> tailnetPeersFromStatus(String json) {
+/// tailnet address and whether Tailscale reports the path as relayed through a
+/// DERP server (no direct endpoint `CurAddr` and a DERP region in `Relay`).
+/// Phones are skipped because they are not hosts.
+List<({String ip, bool relayed})> tailnetPeerRoutesFromStatus(String json) {
   final Object? decoded;
   try {
     decoded = jsonDecode(json);
@@ -46,7 +48,7 @@ List<String> tailnetPeersFromStatus(String json) {
   if (decoded is! Map) return const [];
   final peers = decoded['Peer'];
   if (peers is! Map) return const [];
-  final result = <String>[];
+  final result = <({String ip, bool relayed})>[];
   final seen = <String>{};
   for (final peer in peers.values) {
     if (peer is! Map) continue;
@@ -55,11 +57,23 @@ List<String> tailnetPeersFromStatus(String json) {
     if (os == 'android' || os == 'ios') continue;
     final ips = peer['TailscaleIPs'];
     if (ips is! List) continue;
+    String? ipv4;
     for (final ip in ips) {
-      if (ip is! String || !_isIpv4(ip)) continue;
-      if (seen.add(ip)) result.add(ip);
-      break;
+      if (ip is String && _isIpv4(ip)) {
+        ipv4 = ip.trim();
+        break;
+      }
     }
+    if (ipv4 == null || !seen.add(ipv4)) continue;
+    final cur = peer['CurAddr'];
+    final relay = peer['Relay'];
+    final relayed =
+        (cur is! String || cur.isEmpty) && relay is String && relay.isNotEmpty;
+    result.add((ip: ipv4, relayed: relayed));
   }
   return result;
 }
+
+/// Online, desktop peers' IPv4 tailnet addresses (see [tailnetPeerRoutesFromStatus]).
+List<String> tailnetPeersFromStatus(String json) =>
+    [for (final peer in tailnetPeerRoutesFromStatus(json)) peer.ip];

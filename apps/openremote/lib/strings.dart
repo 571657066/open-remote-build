@@ -215,6 +215,10 @@ class S {
   String get connectionRelayHint =>
       _t('经 enheng.shenzhuo.vip 中转', 'Relayed via enheng.shenzhuo.vip');
   String get connectionFastest => _t('最快', 'Fastest');
+  String get connectionRelayedHint => _t(
+    '当前经中转服务器（非直连），延迟可能偏高',
+    'Relayed through a server right now; latency may be higher',
+  );
   String get lanPairTitle => _t('局域网配对', 'LAN pairing');
   String get lanNotPaired =>
       _t('配对后无需登录即可在局域网连接', 'Pair to connect locally without signing in');
@@ -1148,6 +1152,12 @@ class S {
   String get frameLatency => _t('帧延迟', 'Frame latency');
   String get frameLatencySender => _t('发送', 'send ');
   String get frameLatencyReceive => _t('接收处理', 'receive ');
+  String get hostCaptureFps => _t('被控采集', 'Host capture');
+  String get hostEncodeFps => _t('被控编码', 'Host encode');
+  String get hostSentFps => _t('被控发送', 'Host sent');
+  String get hostEncoderTarget => _t('编码目标 / 上限', 'Encoder target / cap');
+  String get hostLinkQueue => _t('发送队列', 'Send queue');
+  String get hostLinkRequests => _t('重传 / 关键帧请求', 'NACK / PLI / keyframe');
   String compactFrameLatency(String time) => _t('$time 帧延迟', '$time frm.');
   String get securityState => _t('安全状态', 'Security');
   String get protected => _t('受保护', 'Protected');

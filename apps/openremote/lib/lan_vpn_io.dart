@@ -13,6 +13,27 @@ import 'lan_vpn_parse.dart';
 Future<List<String>> tailnetPeerAddresses({
   Duration timeout = const Duration(seconds: 3),
 }) async {
+  final out = await _tailscaleStatus(timeout: timeout);
+  return out == null ? const [] : tailnetPeersFromStatus(out);
+}
+
+/// Whether Tailscale currently relays [address] (a tailnet IPv4 or `ip:port`)
+/// instead of reaching the peer directly. Null when the peer or Tailscale
+/// itself is not available, so callers can keep their default ordering.
+Future<bool?> tailnetPeerRelayed(
+  String address, {
+  Duration timeout = const Duration(seconds: 3),
+}) async {
+  final host = address.trim().split(':').first;
+  final out = await _tailscaleStatus(timeout: timeout);
+  if (out == null) return null;
+  for (final peer in tailnetPeerRoutesFromStatus(out)) {
+    if (peer.ip == host) return peer.relayed;
+  }
+  return null;
+}
+
+Future<String?> _tailscaleStatus({required Duration timeout}) async {
   for (final exe in _tailscaleExecutables()) {
     try {
       final result = await Process.run(
@@ -24,12 +45,12 @@ Future<List<String>> tailnetPeerAddresses({
       if (result.exitCode != 0) continue;
       final out = result.stdout;
       if (out is! String || out.isEmpty) continue;
-      return tailnetPeersFromStatus(out);
+      return out;
     } catch (_) {
       // Not installed at this path, timed out, or blocked: try the next one.
     }
   }
-  return const [];
+  return null;
 }
 
 List<String> _tailscaleExecutables() {

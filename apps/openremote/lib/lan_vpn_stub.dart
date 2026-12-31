@@ -4,3 +4,6 @@
 
 /// Online Tailscale peer IPv4 addresses, or an empty list (web).
 Future<List<String>> tailnetPeerAddresses() async => const [];
+
+/// Whether a Tailscale peer is DERP-relayed; unknown on web.
+Future<bool?> tailnetPeerRelayed(String address) async => null;

@@ -135,6 +135,26 @@ String? _compactCodecs(S s, RemoteStats stats) {
 String _frameTime(double total, bool estimated) =>
     '${estimated ? '≈' : ''}${total.round()} ms';
 
+String _fpsText(double? fps) {
+  if (fps == null) return '—';
+  final text = fps == fps.roundToDouble()
+      ? fps.toStringAsFixed(0)
+      : fps.toStringAsFixed(1);
+  return '$text fps';
+}
+
+String _targetText(LinkHealth h) {
+  final target = _bpsText(h.encoderTargetBps);
+  final ceiling = _bpsText(h.ceilingBps);
+  return target == '—' && ceiling == '—' ? '—' : '$target / $ceiling';
+}
+
+String _bpsText(int? bps) {
+  if (bps == null) return '—';
+  if (bps >= 1000000) return '${(bps / 1000000).toStringAsFixed(2)} Mbps';
+  return '${(bps / 1000).round()} Kbps';
+}
+
 String sessionFrameLatencyDetail(S s, RemoteStats st) {
   final f = st.frameLatency;
   if (f == null || (f.total == null && st.frameLatencyMs != null)) {
@@ -222,6 +242,14 @@ void showSessionNetworkPopover(
                     ? '—'
                     : '${st.size!.width.toInt()} × ${st.size!.height.toInt()}',
               ),
+              if (st.health case final h?) ...[
+                (s.hostCaptureFps, _fpsText(h.captureFps)),
+                (s.hostEncodeFps, _fpsText(h.encodeFps)),
+                (s.hostSentFps, _fpsText(h.sentFps)),
+                (s.hostEncoderTarget, _targetText(h)),
+                (s.hostLinkQueue, '${h.pacerQueueBytes ?? 0} B'),
+                (s.hostLinkRequests, '${h.nack ?? 0} / ${h.pli ?? 0} / ${h.keyframeRequests ?? 0}'),
+              ],
             ],
             route: [
               (s.channel, or(channel)),

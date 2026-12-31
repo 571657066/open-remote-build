@@ -968,6 +968,10 @@ class RemoteScreenState extends State<RemoteScreen>
           e,
           displaysBusy: widget.displays?.busy == true,
         );
+      case 'stream-health':
+        // Host pipeline rates (capture/encode/sent) for the network popover.
+        final health = LinkHealth.fromEvent(e);
+        if (health != null) _stat((s) => s.copyWith(health: health));
       case 'local-frame-stats':
         _statsTracker.applyLocalFrameStats(
           e,

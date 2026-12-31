@@ -9,6 +9,7 @@ import 'package:openremote_native/openremote_native.dart' show ORRemote;
 import 'package:openremote_ui/openremote_ui.dart';
 
 import 'mock.dart';
+import 'lan_vpn.dart';
 import 'state.dart';
 import 'strings.dart';
 
@@ -145,15 +146,27 @@ List<ConnectionMode> availableConnectionModes({
   required bool relayAvailable,
   List<NetworkInterfaceInfo>? interfaces,
   String? peerAddress,
+  bool tailscaleRelayed = false,
 }) {
   final modes = <ConnectionMode>[];
   if (lanReachable) {
     final direct = interfaces == null || interfaces.isEmpty
         ? ConnectionMode.lan
         : directModeForAddress(peerAddress, interfaces) ?? ConnectionMode.lan;
-    modes.add(direct);
+    // A DERP-relayed Tailscale path goes through a server abroad and is often
+    // slower than our own relay, so offer the relay first and keep the direct
+    // tier selectable below it.
+    if (direct == ConnectionMode.tailscale && tailscaleRelayed && relayAvailable) {
+      modes
+        ..add(ConnectionMode.relay)
+        ..add(direct);
+    } else {
+      modes.add(direct);
+    }
   }
-  if (relayAvailable) modes.add(ConnectionMode.relay);
+  if (relayAvailable && !modes.contains(ConnectionMode.relay)) {
+    modes.add(ConnectionMode.relay);
+  }
   return modes;
 }
 
@@ -187,6 +200,7 @@ Future<List<ConnectionMode>> availableConnectionModesFor(
   AppState g,
   MockDevice device, {
   List<NetworkInterfaceInfo>? interfaces,
+  Future<bool?> Function(String address)? relayProbe,
 }) async {
   if (device.remote == null || device.isThis) return const [];
   final lanReachable = g.supportsLan && g.lanReachable(device.id);
@@ -202,12 +216,28 @@ Future<List<ConnectionMode>> availableConnectionModesFor(
   final native = interfaces ?? await probeNetworkInterfaces();
   final peerAddress =
       g.lan.paired[device.id]?.address ?? g.lan.seen[device.id]?.address;
-  return availableConnectionModes(
+  final base = availableConnectionModes(
     lanReachable: true,
     relayAvailable: relayAvailable,
     interfaces: native,
     peerAddress: peerAddress,
   );
+  // Only a Tailscale-first direct tier can be a DERP-relayed path.
+  if (peerAddress != null &&
+      relayAvailable &&
+      base.isNotEmpty &&
+      base.first == ConnectionMode.tailscale &&
+      base.contains(ConnectionMode.relay)) {
+    final relayed = await (relayProbe ?? tailnetPeerRelayed)(peerAddress);
+    if (relayed == true) {
+      return [
+        ConnectionMode.relay,
+        for (final mode in base)
+          if (mode != ConnectionMode.relay) mode,
+      ];
+    }
+  }
+  return base;
 }
 
 /// Returns the selected tier. `mode` is null when no route is available,
@@ -227,27 +257,44 @@ Future<({ConnectionMode? mode, bool cancelled})> chooseConnectionMode(
   if (modes.isEmpty) return (mode: null, cancelled: false);
   if (modes.length == 1) return (mode: modes.single, cancelled: false);
   if (!context.mounted) return (mode: null, cancelled: true);
-  final picked = await ConnectionChoiceDialog.show(context, modes);
+  final relayed = modes.length > 1 &&
+          modes.first == ConnectionMode.relay &&
+          modes.contains(ConnectionMode.tailscale)
+      ? const {ConnectionMode.tailscale}
+      : const <ConnectionMode>{};
+  final picked = await ConnectionChoiceDialog.show(
+    context,
+    modes,
+    relayedModes: relayed,
+  );
   return (mode: picked, cancelled: picked == null);
 }
 
 /// Connection tier picker. [modes] must be in direct-first order; the first
-/// item is highlighted as the fastest direct route.
+/// item is highlighted as the fastest direct route. [relayedModes] lists tiers
+/// whose detail is replaced with a "currently relayed" warning.
 class ConnectionChoiceDialog extends StatefulWidget {
-  const ConnectionChoiceDialog({super.key, required this.modes});
+  const ConnectionChoiceDialog({
+    super.key,
+    required this.modes,
+    this.relayedModes = const {},
+  });
 
   final List<ConnectionMode> modes;
+  final Set<ConnectionMode> relayedModes;
 
   static Future<ConnectionMode?> show(
     BuildContext context,
-    List<ConnectionMode> modes,
-  ) {
+    List<ConnectionMode> modes, {
+    Set<ConnectionMode> relayedModes = const {},
+  }) {
     if (modes.length <= 1) {
       return Future.value(modes.isEmpty ? null : modes.single);
     }
     return showOUDialog<ConnectionMode>(
       context,
-      builder: (_) => ConnectionChoiceDialog(modes: modes),
+      builder: (_) =>
+          ConnectionChoiceDialog(modes: modes, relayedModes: relayedModes),
     );
   }
 
@@ -284,7 +331,9 @@ class _ConnectionChoiceDialogState extends State<ConnectionChoiceDialog> {
           for (final mode in widget.modes)
             ORListRow(
               title: mode.label(s),
-              subtitle: mode.detail(s),
+              subtitle: widget.relayedModes.contains(mode)
+                  ? s.connectionRelayedHint
+                  : mode.detail(s),
               trailing: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [

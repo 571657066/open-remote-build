@@ -173,4 +173,27 @@ void main() {
       );
     });
   });
+
+  group('tailnetPeerRoutesFromStatus', () {
+    test('marks peers without a direct endpoint and with a Relay region as relayed', () {
+      const json = '''
+{"Peer": {
+  "a": {"Online": true, "OS": "windows", "TailscaleIPs": ["100.64.0.2"], "CurAddr": "", "Relay": "hkg"},
+  "b": {"Online": true, "OS": "windows", "TailscaleIPs": ["100.64.0.3"], "CurAddr": "1.2.3.4:41641", "Relay": ""},
+  "c": {"Online": false, "OS": "windows", "TailscaleIPs": ["100.64.0.4"], "CurAddr": "", "Relay": "hkg"}
+}}''';
+      final routes = tailnetPeerRoutesFromStatus(json);
+      expect(routes.length, 2);
+      expect(routes[0].ip, '100.64.0.2');
+      expect(routes[0].relayed, isTrue);
+      expect(routes[1].ip, '100.64.0.3');
+      expect(routes[1].relayed, isFalse);
+    });
+
+    test('peers without relay fields are treated as direct', () {
+      final routes = tailnetPeerRoutesFromStatus(_status);
+      expect(routes, isNotEmpty);
+      expect(routes.every((p) => !p.relayed), isTrue);
+    });
+  });
 }

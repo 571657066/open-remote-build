@@ -130,6 +130,16 @@ const sessionNumbers = {
   'osMinor',
   'osPatch',
   'osBuild',
+  'captureFps',
+  'encodeFps',
+  'sentFps',
+  'encoderTargetBps',
+  'estimateBps',
+  'ceilingBps',
+  'pacerQueueBytes',
+  'nackCount',
+  'pliCount',
+  'keyframeRequests',
 };
 const diagnosticEvents = {
   'session_summary',
@@ -356,6 +366,25 @@ class ViewerSummary {
           'capture-state' ||
           'frame-stats' ||
           'accepted':
+        if (kind == 'stream-health' && e['streamHealth'] is Map) {
+          final h = e['streamHealth'] as Map;
+          int? n(Object? v) =>
+              v is num && v.isFinite && v >= 0 ? v.round() : null;
+          for (final name in const [
+            'captureFps',
+            'encodeFps',
+            'sentFps',
+            'encoderTargetBps',
+            'estimateBps',
+            'ceilingBps',
+            'pacerQueueBytes',
+            'nackCount',
+            'pliCount',
+            'keyframeRequests',
+          ]) {
+            if (n(h[name]) case final v?) _media[name] = v;
+          }
+        }
         final m = e['streamHealth'] is Map ? e['streamHealth'] as Map : e;
         if (m['width'] case final int w when w > 0 && w <= 65535) {
           _media['w'] = w;

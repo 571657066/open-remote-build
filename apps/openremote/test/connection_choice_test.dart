@@ -170,6 +170,53 @@ void main() {
     );
   });
 
+  test('DERP-relayed Tailscale puts the relay first and keeps Tailscale selectable', () {
+    expect(
+      availableConnectionModes(
+        lanReachable: true,
+        relayAvailable: true,
+        interfaces: _interfaces(),
+        peerAddress: '100.88.1.9:12345',
+        tailscaleRelayed: true,
+      ),
+      [ConnectionMode.relay, ConnectionMode.tailscale],
+    );
+    expect(
+      availableConnectionModes(
+        lanReachable: true,
+        relayAvailable: false,
+        interfaces: _interfaces(),
+        peerAddress: '100.88.1.9:12345',
+        tailscaleRelayed: true,
+      ),
+      [ConnectionMode.tailscale],
+    );
+  });
+
+  test('availableConnectionModesFor consults the relay probe for a tailnet peer', () async {
+    final state = await _state();
+    state.lan.paired[_peerId]!.address = '100.88.1.9:12345';
+    expect(
+      await availableConnectionModesFor(
+        state,
+        _device(),
+        interfaces: _interfaces(),
+        relayProbe: (_) async => true,
+      ),
+      [ConnectionMode.relay, ConnectionMode.tailscale],
+    );
+    expect(
+      await availableConnectionModesFor(
+        state,
+        _device(),
+        interfaces: _interfaces(),
+        relayProbe: (_) async => false,
+      ),
+      [ConnectionMode.tailscale, ConnectionMode.relay],
+    );
+    state.dispose();
+  });
+
   test('degrades to LAN direct + relay when native probing is unavailable', () {
     for (final ifaces in [null, <NetworkInterfaceInfo>[]]) {
       expect(

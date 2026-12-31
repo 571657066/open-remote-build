@@ -390,6 +390,75 @@ String videoDecoderLabel(String choice, S s) {
   };
 }
 
+/// Host-reported pipeline health (stream-health event, about once a second).
+/// It separates the three stages of a low frame rate: capture, encode and
+/// send, and shows how far the encoder target is from the user's ceiling.
+/// Null on hosts that do not report it.
+@immutable
+class LinkHealth {
+  const LinkHealth({
+    this.captureFps,
+    this.encodeFps,
+    this.sentFps,
+    this.largestSendGapMs,
+    this.encoderTargetBps,
+    this.ceilingBps,
+    this.estimateBps,
+    this.pacerQueueBytes,
+    this.qualityBufferedBytes,
+    this.nack,
+    this.pli,
+    this.keyframeRequests,
+    this.packetsLost,
+  });
+
+  final double? captureFps, encodeFps, sentFps, largestSendGapMs;
+  final int? encoderTargetBps, ceilingBps, estimateBps;
+  final int? pacerQueueBytes, qualityBufferedBytes;
+  final int? nack, pli, keyframeRequests, packetsLost;
+
+  static double? _rate(Object? value, {double max = 1000}) {
+    if (value is! num) return null;
+    final v = value.toDouble();
+    return v.isFinite && v >= 0 && v <= max ? v : null;
+  }
+
+  static int? _count(Object? value) {
+    if (value is! num || !value.isFinite) return null;
+    final v = value.toInt();
+    return v >= 0 ? v : null;
+  }
+
+  /// Parses a `stream-health` event. Invalid or corrupt values are dropped;
+  /// a payload without any stage rate or target (older host) returns null.
+  static LinkHealth? fromEvent(Map<String, Object?> event) {
+    final raw = event['streamHealth'];
+    if (raw is! Map) return null;
+    final health = LinkHealth(
+      captureFps: _rate(raw['captureFps']),
+      encodeFps: _rate(raw['encodeFps']),
+      sentFps: _rate(raw['sentFps']),
+      largestSendGapMs: _rate(raw['largestSendGapMs'], max: 60000),
+      encoderTargetBps: _count(raw['encoderTargetBps']),
+      ceilingBps: _count(raw['ceilingBps']),
+      estimateBps: _count(raw['estimateBps']),
+      pacerQueueBytes: _count(raw['pacerQueueBytes']),
+      qualityBufferedBytes: _count(raw['qualityBufferedBytes']),
+      nack: _count(raw['nackCount']),
+      pli: _count(raw['pliCount']),
+      keyframeRequests: _count(raw['keyframeRequests']),
+      packetsLost: _count(raw['packetsLost']),
+    );
+    if (health.captureFps == null &&
+        health.encodeFps == null &&
+        health.sentFps == null &&
+        health.encoderTargetBps == null) {
+      return null;
+    }
+    return health;
+  }
+}
+
 /// Live numbers and settings of a session, for the network popover and the
 /// control centre. Null until known.
 @immutable
@@ -440,12 +509,16 @@ class RemoteStats {
     this.frameLatencyErrorMs,
     this.frameLatencySource,
     this.frameLatencyEndpoint,
+    this.health,
   });
 
   /// Per-window averages; null means that stage has no valid measurement.
   final double? captureMs, encodeMs, sendMs, assembleMs, decodeMs, displayMs;
   final double? senderIntervalMs, receiveIntervalMs;
   final String? captureSource;
+
+  /// Latest host pipeline sample (capture/encode/sent fps and link state).
+  final LinkHealth? health;
 
   /// Same-frame source update to native display handoff; still an estimate
   /// because cross-device clock alignment and final screen scanout are unknown.
@@ -754,6 +827,7 @@ class RemoteStats {
     double? frameLatencyErrorMs,
     String? frameLatencySource,
     String? frameLatencyEndpoint,
+    LinkHealth? health,
   }) => RemoteStats(
     captureMs: clearHostFrameStats ? captureMs : captureMs ?? this.captureMs,
     captureSource: clearHostFrameStats
@@ -816,5 +890,6 @@ class RemoteStats {
     formatReady: formatReady ?? this.formatReady,
     extendedSizes: extendedSizes ?? this.extendedSizes,
     pending: pending ?? this.pending,
+    health: health ?? this.health,
   );
 }

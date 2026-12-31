@@ -215,3 +215,14 @@
 - 实施（hy3-implementer）：`session_ipc_protocol.dart` `SessionSharedState.==` 补 `other.sharedStats == sharedStats`、`hashCode` 补 `sharedStats`（加中文注释）；新增 `test/session_shared_stats_test.dart` 3 用例（仅 sharedStats 不同则不等 / ValueNotifier 通知并赋值 / hashCode 一致）
 - QA：flutter analyze No issues found；指定 4 测试文件 28 passed；全量 +470 -8（失败集合仍为基线 release_updates4 + mobile_device_list2 + qr1，与本次无关）
 - 问题2 规划（deepseek-v4-pro-planner，`.scratch/round3-lowtier/brainstorm.md` + `plan.md`）：色彩模式常规 4:2:0 已是地板、采集/渲染候选与弱网无关或已最低延迟 → 三项加低档属伪优化；真正缺失低档 = 640×360 分辨率 + 0.5/0.75Mbps 码率（纯 Dart，被控端零改动）+ 极省流二档（960×540/30fps/1.5Mbps）+ 弱网提示；240ms RTT 是 tailnet 路径延迟地板，降档降不了延迟，7fps 根因待 T0 遥测（captureFps/encodeFps/sentFps）。T1 待用户确认后实施
+- 交付（编码显示修复）：提交 49b7488（session_ipc_protocol.dart + session_shared_stats_test.dart + dev-log），推送构建仓库 master，Windows workflow run 52887370204 success；重打 `OpenRemote-Tailscale-Win64.zip`（48457817 B / 75 条目）并就地覆盖本地目录：app.so 97386b90 / open-remote.exe 4a99acc0 / openremote_native_plugin.dll fc3fcb26 / OpenRemoteDesktopHelper.exe b7f03359
+- 用户决策（问题2）：**不要降低分辨率**（"向日葵同样分辨率都很好，不知道我们为什么做不到"）；不要极省流；不要弱网提示 → 否决 T1 方案，转为「为什么我们 1080p 这么差」诊断
+- 新证据（本机实测）：`tailscale status --json` 显示对端 PC-20261011KSDE `CurAddr` 为空、`Relay=hkg` → **Tailscale 并非真直连，而是香港 DERP 中转**；`netcheck` 本机 UDP true / 非对称 NAT，最近 DERP sin 79ms / hkg 115ms → 240ms RTT 与 762ms 抖动来自 DERP(TCP) 中转；而之前经 NAS 中转 rtt 仅 126ms（反而更好）。7fps/552kbps 在 0% 丢包下仍需 capture/encode/sent 三环节遥测定位（qualityLocked 只锁码率不锁 fps）
+
+## [2026-12-31 13:40] 决策 #25（第 4 轮现场反馈）— 遥测可视化（stream-health）+ Tailscale DERP 感知选路
+- 约束确认（用户固定条件，不可变）：NAS 无公网 IPv4（仅 IPv6 公网 + 神卓 TCP 穿透）；公司网络只有 IPv4 无 IPv6；不接受付费方案（轻连 derp/节点小宝付费版等）；目标只是让现有远程工具变好
+- 调研结论：Tailscale/ZeroTier 官方中继均无中国大陆节点（Tailscale 官方 28 区最近 hkg/sin/tok；ZeroTier 12 台 Planet 全在境外）；Tailscale 支持在 ACL `derpMap` 里加自定义国内 DERP（轻连 derp 等为第三方付费服务，不是免费）；本机实测对端 PC-20261011KSDE `CurAddr=""` `Relay="hkg"`，`tailscale ping` 238~267ms via DERP(hkg)，NAS 中转会话 rtt 126~131ms
+- 实施（Flutter 老兵，本轮）：
+  1) 遥测：`remote_models.dart` 新增 `LinkHealth.fromEvent`（解析 `streamHealth`: captureFps/encodeFps/sentFps/largestSendGapMs/encoderTargetBps/ceilingBps/estimateBps/pacerQueueBytes/qualityBufferedBytes/nackCount/pliCount/keyframeRequests/packetsLost），`RemoteStats` 增 `health`；`remote_screen.dart` `_onEvent` 补 `case 'stream-health'`（此前主机已发、viewer 已转发，桌面前端没有 case 直接丢弃）；`network_overlay.dart` 网络统计弹层加 6 行（被控采集/被控编码/被控发送/编码目标/发送队列/重传关键帧）；`session_data.dart` 把上述数值写入 session_summary；`strings.dart` 加文案
+  2) 选路：`lan_vpn_parse.dart` 新增 `tailnetPeerRoutesFromStatus`（解析 CurAddr/Relay 判定 DERP 中转）；`lan_vpn_io.dart` 新增 `tailnetPeerRelayed`；`connection_choice.dart` 直接档为 Tailscale 且探测到 DERP 中转且中转可用时，把「经 nas 中转」排到前面（仍可选 Tailscale），对话框对该档显示「当前经中转服务器（非直连），延迟可能偏高」；`lan_vpn_stub.dart` 补桩
+- 测试：新增 `test/stream_health_test.dart`（4 用例）；`lan_vpn_test.dart` 补 routes 解析 2 用例；`connection_choice_test.dart` 补 DERP 排序 2 用例；flutter analyze No issues found；相关 7 文件 42 passed
