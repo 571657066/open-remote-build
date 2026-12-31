@@ -265,3 +265,5 @@
 - 实施：`internal/agent/bitrate_update.go` `videoBandwidthPercent` 85→90（现场实测 0% loss/NACK=0 全程，85% 在干净链路上把可用码率压在桌面下；丢包时 `senderPathVideoBudget` 的 repairFraction 钳制仍会自动回收余量，pacer 线速总闸门不变）；`path.go:74` 注释同步
 - QA：`go test ./internal/agent/` 全绿、`go vet`/`go build` OK；无测试断言旧占比
 - 用户可操作（零代码，主杠杆）：把码率调到 6~8M 实测链路真实容量——estimate 顶格说明容量 ≥ 设置值，若积压回来会自动回落（锁定修复保证不再自噬）；链路容量探到多少，画质就清晰到多少
+- 交付（决策 #27）：提交 1815ee0 推送构建仓库 master，Windows workflow run 52933595810 success；重打 `OpenRemote-Tailscale-Win64.zip`（48462532 B / 75 条目）并就地覆盖本地目录：open-remote.exe 0448a81c / openremote_native_plugin.dll 28728c13 / OpenRemoteDesktopHelper.exe 723e82ce（app.so 不变，本轮仅 Go 改动）；服务端与 FPK 零改动
+- 现场待验证：两端更新后把码率调 6M/8M，观察 estimate 是否探顶、队列是否保持 <10KB、PLI 不增长、模糊是否改善
