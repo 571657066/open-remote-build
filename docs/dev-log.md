@@ -237,3 +237,4 @@
   - 14:15 选 Tailscale（实为 DERP 中转）：RTT 2771ms、发送 0fps、NACK 10 / PLI 37 / 关键帧请求 6、estimate 0.38~2.5Mbps、720p/2.5M（省流预设）→ 该路径不可用；采集 2~4fps（静屏）偶发 16
   - 结论：NAS 中转可用但被「编码仅 18fps + pacer 队列积压 + PLI 反复要关键帧」拖累；Tailscale 中转完全不可用
 - 补强：`network_overlay` 增「被控耗时」行（采集/编码/发送 ms，来自 frame-stats）；`session_data` link_health 与 summary 增 captureMs/encodeMs/sendMs/presentFps；`stream_health_test` 补断言
+- 交付（第 6 轮）：提交 faee609 推送，workflow run 52915072912 success；重打 `OpenRemote-Tailscale-Win64.zip`（48462543 B / 75 条目）并覆盖本地目录：app.so ab3cea28 / open-remote.exe 21b5d914 / openremote_native_plugin.dll a428dc3d / OpenRemoteDesktopHelper.exe 569775f5
