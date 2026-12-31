@@ -200,3 +200,18 @@
 - 交付：提交 a674a07（18 文件，排除 generated registrant/fnosgw.go 换行符标记/未跟踪 open-remote.exe），推送构建仓库 571657066/open-remote-build master（ba7b399..a674a07），Windows 出包 run 52795139174 success。下载 artifact 73 条目重打 `OpenRemote-Tailscale-Win64.zip`（48457720 B，75 条目，含 install-lock-service.bat 与说明 txt），四构件均更新：app.so 1226ed18 / open-remote.exe e6c42f63 / openremote_native_plugin.dll 7212573b / OpenRemoteDesktopHelper.exe 9870e565；本地 `OpenRemote-Tailscale-Win64\` 目录已就地覆盖。FPK 2.1.7 与服务端零改动
 - 现场待验证（用户）：两端都更新新包后 ①本机开 Tailscale，发起远控应弹出「Tailscale 直连 / 经 nas 中转」，选直连确认不经 NAS ②右 Shift+1 输出 `!` ③控制中心视频编码右行与左菜单一致（自动时「自动 · H.265」）④直连后延迟应明显低于纯中转
 - 执行模式：标准模式（分工 deepseek-v4-pro-planner 思考 + hy3-implementer 实施）；换路次数 0；遗留基线失败集合不变（mobile2/qr1/release_updates5）；第4条按规划暂不堆代码，待实机遥测数据再定
+
+## [2026-12-31 10:30] 决策 #24（第 3 轮现场反馈）— 编码显示不一致（真根因）+ 弱网低档位需求
+- 分工（用户点名，固定）：思考=deepseek-v4-pro-planner；实施=hy3-implementer；标准模式
+- 用户确认：问题 1（Tailscale 直连选择器）与问题 2（右 Shift+1）已修复。本机日志佐证：会话 route_change local/remote=host proto=udp route_direct（走 Tailscale 直连，非 NAS 中转）
+- 问题 3 真根因（源码 + 本机日志核实，上一轮修错位置）：
+  - 本机 `%LOCALAPPDATA%/OpenRemote/logs/app-13276-20261231.jsonl`：09:53:50 / 09:54:00 / 09:54:05 连续三次 `setting_change codec=h264`（用户点了三次 H.264），HUD 已变 H.264，但菜单仍显示「自动 · H.265」且「自动」打勾
+  - `apps/openremote/lib/pages/session/session_ipc_protocol.dart`：`SessionSharedState.operator ==` / `hashCode` **漏了 `sharedStats` 字段**；`_onStatsChanged` 里 `sharedState.value = _buildSharedState()` 只改了 stats，其余字段相等 → `ValueNotifier` 判定 equal 直接 return，**不赋值也不通知** → `shared.sharedStats` 冻结在会话开始时的快照（codec=h265、preference=auto）
+  - 控制中心 视频编码行（`videoCodecShortcut(stats)`）与左菜单勾选读 `shared.sharedStats` → 永远停在初始快照；HUD 读 `client.viewport` 的 `mainViewportState`（`WindowViewportState` 无 `==` 重写）→ 实时更新为 H.264。两者对不上
+  - 上轮修复（决策 #23）只改了标签函数读 `stats.codec`，但喂给它的 stats 本身是陈旧快照，所以无效
+  - 同类影响：`IpcSessionClient` 的 `state.shared` / `state.stats` 也走 `copyWith(sharedStats:)` + ValueNotifier，子窗口同样收不到 stats 更新
+  - 修复：`SessionSharedState.==` 增加 `other.sharedStats == sharedStats`，`hashCode` 增加 `sharedStats`；补单测
+- 问题 2 需求：弱网下要「更低一档」的 色彩模式 / 桌面方式 / 渲染方式 等选项 → 交 deepseek-v4-pro-planner 出评估与切片（约束：服务端/FPK 2.1.7 不改，仅客户端；不加新依赖；不硬凑）
+- 实施（hy3-implementer）：`session_ipc_protocol.dart` `SessionSharedState.==` 补 `other.sharedStats == sharedStats`、`hashCode` 补 `sharedStats`（加中文注释）；新增 `test/session_shared_stats_test.dart` 3 用例（仅 sharedStats 不同则不等 / ValueNotifier 通知并赋值 / hashCode 一致）
+- QA：flutter analyze No issues found；指定 4 测试文件 28 passed；全量 +470 -8（失败集合仍为基线 release_updates4 + mobile_device_list2 + qr1，与本次无关）
+- 问题2 规划（deepseek-v4-pro-planner，`.scratch/round3-lowtier/brainstorm.md` + `plan.md`）：色彩模式常规 4:2:0 已是地板、采集/渲染候选与弱网无关或已最低延迟 → 三项加低档属伪优化；真正缺失低档 = 640×360 分辨率 + 0.5/0.75Mbps 码率（纯 Dart，被控端零改动）+ 极省流二档（960×540/30fps/1.5Mbps）+ 弱网提示；240ms RTT 是 tailnet 路径延迟地板，降档降不了延迟，7fps 根因待 T0 遥测（captureFps/encodeFps/sentFps）。T1 待用户确认后实施

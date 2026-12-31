@@ -982,6 +982,8 @@ class SessionSharedState {
     );
   }
 
+  // `sharedStats` 必须参与相等比较：ValueNotifier 在 `_value == newValue` 时
+  // 直接 return，漏掉它会让只有 stats 变化（例如编码/解码协商结果）的更新被丢弃。
   @override
   bool operator ==(Object other) =>
       other is SessionSharedState &&
@@ -1035,7 +1037,8 @@ class SessionSharedState {
       other.remoteWindowsAvailable == remoteWindowsAvailable &&
       other.openWindowCount == openWindowCount &&
       other.canOpenFiles == canOpenFiles &&
-      other.since == since;
+      other.since == since &&
+      other.sharedStats == sharedStats;
 
   @override
   int get hashCode => Object.hashAll([
@@ -1090,6 +1093,7 @@ class SessionSharedState {
     openWindowCount,
     canOpenFiles,
     since,
+    sharedStats,
   ]);
 }
 
