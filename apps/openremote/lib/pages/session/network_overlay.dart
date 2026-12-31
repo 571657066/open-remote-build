@@ -155,6 +155,11 @@ String _bpsText(int? bps) {
   return '${(bps / 1000).round()} Kbps';
 }
 
+String _stageText(RemoteStats st) {
+  String ms(double? v) => v == null ? '—' : '${v.round()}';
+  return '采集 ${ms(st.captureMs)} · 编码 ${ms(st.encodeMs)} · 发送 ${ms(st.sendMs)} ms';
+}
+
 String sessionFrameLatencyDetail(S s, RemoteStats st) {
   final f = st.frameLatency;
   if (f == null || (f.total == null && st.frameLatencyMs != null)) {
@@ -247,6 +252,8 @@ void showSessionNetworkPopover(
                 (s.hostEncodeFps, _fpsText(h.encodeFps)),
                 (s.hostSentFps, _fpsText(h.sentFps)),
                 (s.hostEncoderTarget, _targetText(h)),
+                if (st.captureMs != null || st.encodeMs != null || st.sendMs != null)
+                  (s.hostStageMs, _stageText(st)),
                 (s.hostLinkQueue, '${h.pacerQueueBytes ?? 0} B'),
                 (s.hostLinkRequests, '${h.nack ?? 0} / ${h.pli ?? 0} / ${h.keyframeRequests ?? 0}'),
               ],

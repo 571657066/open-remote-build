@@ -1156,6 +1156,7 @@ class S {
   String get hostEncodeFps => _t('被控编码', 'Host encode');
   String get hostSentFps => _t('被控发送', 'Host sent');
   String get hostEncoderTarget => _t('编码目标 / 上限', 'Encoder target / cap');
+  String get hostStageMs => _t('被控耗时', 'Host stage');
   String get hostLinkQueue => _t('发送队列', 'Send queue');
   String get hostLinkRequests => _t('重传 / 关键帧请求', 'NACK / PLI / keyframe');
   String compactFrameLatency(String time) => _t('$time 帧延迟', '$time frm.');

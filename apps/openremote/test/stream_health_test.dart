@@ -100,12 +100,21 @@ void main() {
     };
     summary.observe(sample(30), const Duration(seconds: 1));
     summary.observe(sample(8), const Duration(seconds: 3));
+    summary.observe({
+      'kind': 'frame-stats',
+      'captureMs': 3,
+      'encodeMs': 42,
+      'sendMs': 5,
+      'presentFps': 30,
+    }, const Duration(seconds: 4));
     summary.observe(sample(7), const Duration(seconds: 6));
 
     final health = events.where((e) => e.$1 == 'link_health').toList();
     expect(health.length, 2);
     expect(health.first.$2['captureFps'], 30);
     expect(health.last.$2['sentFps'], 7);
+    expect(health.last.$2['encodeMs'], 42);
+    expect(health.last.$2['captureMs'], 3);
 
     summary.finish(const Duration(seconds: 7), 'local_close');
     final done = events.firstWhere((e) => e.$1 == 'session_summary').$2;

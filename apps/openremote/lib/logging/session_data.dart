@@ -140,6 +140,10 @@ const sessionNumbers = {
   'nackCount',
   'pliCount',
   'keyframeRequests',
+  'captureMs',
+  'encodeMs',
+  'sendMs',
+  'presentFps',
 };
 const diagnosticEvents = {
   'session_summary',
@@ -396,7 +400,26 @@ class ViewerSummary {
               (_lastHealth == null ||
                   now - _lastHealth! >= const Duration(seconds: 5))) {
             _lastHealth = now;
-            emit('link_health', fields);
+            emit('link_health', {
+              ...fields,
+              for (final name in const [
+                'captureMs',
+                'encodeMs',
+                'sendMs',
+                'presentFps',
+              ])
+                name: ?_media[name],
+            });
+          }
+        }
+        if (kind == 'frame-stats') {
+          int? ms(Object? v) =>
+              v is num && v.isFinite && v >= 0 && v < 2000 ? v.round() : null;
+          if (ms(e['captureMs']) case final v?) _media['captureMs'] = v;
+          if (ms(e['encodeMs']) case final v?) _media['encodeMs'] = v;
+          if (ms(e['sendMs']) case final v?) _media['sendMs'] = v;
+          if (e['presentFps'] case final num v when v.isFinite && v >= 0) {
+            _media['presentFps'] = v.round();
           }
         }
         final m = e['streamHealth'] is Map ? e['streamHealth'] as Map : e;

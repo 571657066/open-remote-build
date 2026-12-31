@@ -232,3 +232,8 @@
 - 第 5 轮现场复测（13:43 / 13:46 两次会话，日志核实）：第 1 次 `route_change local=relay remote=relay turn=tcp` → 新选路确实默认走「经 nas 中转」；第 2 次 `route_change local=host remote=host proto=udp` → 用户改选 Tailscale（实为 DERP 香港 240ms）。两次窗口被直接关闭（helper_exit 无 session_summary 落盘）→ 采集/编码/发送 fps 没进日志
 - 补强：`session_data.dart` ViewerSummary 对 `stream-health` 每 5s 输出一条 `link_health` 事件（含 captureFps/encodeFps/sentFps/encoderTargetBps/estimateBps/ceilingBps/pacerQueueBytes/nackCount/pliCount/keyframeRequests），窗口被强关也能从日志拿到数据；`stream_health_test.dart` 加 1 用例
 - 交付（补强日志）：提交 4f3ca6a（link_health 每 5s 落盘）+ d0fc271（窗口标题栏关闭时先 AppLogger.closeSession() 刷出 session_summary 再关窗）；workflow run 52911836946 success；重打 `OpenRemote-Tailscale-Win64.zip`（48459571 B / 75 条目）并覆盖本地目录：app.so b243a8a6 / open-remote.exe a5bc6d01 / openremote_native_plugin.dll b05dbce1 / OpenRemoteDesktopHelper.exe 7392288b
+- 第 6 轮现场数据（14:11/14:14/14:15 三次会话，新包已抓到 link_health）：
+  - 14:14 经 nas 中转（relay tcp）快照：采集 30fps、编码 18fps、发送 21fps、渲染 18fps、目标/上限 3.00/3.00Mbps、实际带宽 1.1Mbps、丢包 0%、帧延迟 ≈161ms（发送5+RTT126+接收30）、NACK 0 / PLI 14 / 关键帧请求 0；日志 pacerQueueBytes 峰值 62KB（≈166ms 积压），estimate 在 0.9~3.0Mbps 抖动
+  - 14:15 选 Tailscale（实为 DERP 中转）：RTT 2771ms、发送 0fps、NACK 10 / PLI 37 / 关键帧请求 6、estimate 0.38~2.5Mbps、720p/2.5M（省流预设）→ 该路径不可用；采集 2~4fps（静屏）偶发 16
+  - 结论：NAS 中转可用但被「编码仅 18fps + pacer 队列积压 + PLI 反复要关键帧」拖累；Tailscale 中转完全不可用
+- 补强：`network_overlay` 增「被控耗时」行（采集/编码/发送 ms，来自 frame-stats）；`session_data` link_health 与 summary 增 captureMs/encodeMs/sendMs/presentFps；`stream_health_test` 补断言
