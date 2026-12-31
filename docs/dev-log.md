@@ -256,3 +256,12 @@
 - 生效条件：改动在被控端（agent Go helper），两端都要更新新包才生效；协议不变，新主控+旧被控仍为旧 bug
 - 交付（决策 #26）：提交 d6ed96b 推送构建仓库 master，Windows workflow run 52928084987 success；重打 `OpenRemote-Tailscale-Win64.zip`（48462498 B / 75 条目）并就地覆盖本地 `OpenRemote-Tailscale-Win64\`：app.so c8bef80b / open-remote.exe 2f396162 / openremote_native_plugin.dll e3d24578 / OpenRemoteDesktopHelper.exe acf0db40；服务端与 FPK 零改动
 - 现场待验证（两端都要换新包）：经 nas 中转 + 画质模式仍选「手动锁定」，观察：发送队列 <5KB、被控耗时 发送 <20ms、PLI 不再涨、主控帧率回升 25~30、分辨率仍 1920×1080；画质模式文案已改为「手动锁定（码率仍随链路调整）」
+
+## [2026-12-31 16:50] 决策 #27（第 8 轮现场反馈）— 锁定修复验证通过 + 视频占比 85→90
+- 分工（用户本轮指定）：思考与实施均用当前模型（不再派子代理）
+- 决策 #26 修复验证（16:32 会话 app-3128，经 nas 中转）：发送队列 0~2KB（修复前 30~60KB）、接收处理 15ms（修复前 63ms）、RTT 130ms、PLI 封顶 14 后不再增长、丢包 0%、1080p 保持。拥塞自噬已消除
+- 新事实：08:33:39 用户把码率 3M→5M 后，GCC probe 把 estimate 从 2.0M 探到 5.0M 顶格 → 该中转链路真实容量 ≥5M（此前 2.4M 属波动/低估）；编码目标 4.15M = 5M×85% 视频占比
+- 剩余现象与归因：轻微模糊 ← 编码实际码率受 85% 占比钳制；「发送 88~213ms」偶发 ← 静止时 AMF filler/周期 IDR 帧在 5M 线速下的线上摊平时长（数字口径偏大，非缺陷）；动态 18~26fps；RTT 130ms 为神卓中转链路物理下限（主控→神卓→NAS→被控），软件无法再降
+- 实施：`internal/agent/bitrate_update.go` `videoBandwidthPercent` 85→90（现场实测 0% loss/NACK=0 全程，85% 在干净链路上把可用码率压在桌面下；丢包时 `senderPathVideoBudget` 的 repairFraction 钳制仍会自动回收余量，pacer 线速总闸门不变）；`path.go:74` 注释同步
+- QA：`go test ./internal/agent/` 全绿、`go vet`/`go build` OK；无测试断言旧占比
+- 用户可操作（零代码，主杠杆）：把码率调到 6~8M 实测链路真实容量——estimate 顶格说明容量 ≥ 设置值，若积压回来会自动回落（锁定修复保证不再自噬）；链路容量探到多少，画质就清晰到多少

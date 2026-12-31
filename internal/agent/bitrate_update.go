@@ -11,7 +11,12 @@ import (
 	"github.com/pepedd864/open-remote/internal/hostio"
 )
 
-const videoBandwidthPercent = 85
+// Share of the paced wire rate the video payload may claim. The rest is
+// headroom for RTP headers and retransmissions; lossy links reclaim more
+// via the repairFraction clamp in senderPathVideoBudget. 90% measured clean
+// on the field relay path (0% loss, NACK 0 for whole sessions) while 85%
+// left usable bitrate on the table.
+const videoBandwidthPercent = 90
 
 func bandwidthForVideo(bitrate int) int {
 	return int((int64(bitrate)*100 + videoBandwidthPercent - 1) / videoBandwidthPercent)

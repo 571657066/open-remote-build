@@ -72,7 +72,8 @@ func (s *hostSession) relayBudgetForRoute(selected string) int {
 		return 0
 	}
 	// This is the wire budget, not a payload target. Do not undo the
-	// 15% headroom with bandwidthForVideo, even when GCC is optimistic.
+	// video-share headroom with bandwidthForVideo, even when GCC is
+	// optimistic.
 	ceiling := min(s.qualityCeiling, s.supportedBitrate(), s.relayProfile.MaxBitrate)
 	if ceiling <= 0 {
 		return 0
