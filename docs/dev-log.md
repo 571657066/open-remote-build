@@ -254,3 +254,5 @@
   - 新增 `internal/agent/bitrate_lock_test.go` `TestLockedTarget` 7 用例
 - QA：go test `TestLockedTarget` 7/7 PASS；`go vet ./internal/agent/` OK；整包 `go test ./internal/agent/` ok；flutter analyze No issues found；control_center/codec 相关测试 13 passed
 - 生效条件：改动在被控端（agent Go helper），两端都要更新新包才生效；协议不变，新主控+旧被控仍为旧 bug
+- 交付（决策 #26）：提交 d6ed96b 推送构建仓库 master，Windows workflow run 52928084987 success；重打 `OpenRemote-Tailscale-Win64.zip`（48462498 B / 75 条目）并就地覆盖本地 `OpenRemote-Tailscale-Win64\`：app.so c8bef80b / open-remote.exe 2f396162 / openremote_native_plugin.dll e3d24578 / OpenRemoteDesktopHelper.exe acf0db40；服务端与 FPK 零改动
+- 现场待验证（两端都要换新包）：经 nas 中转 + 画质模式仍选「手动锁定」，观察：发送队列 <5KB、被控耗时 发送 <20ms、PLI 不再涨、主控帧率回升 25~30、分辨率仍 1920×1080；画质模式文案已改为「手动锁定（码率仍随链路调整）」
