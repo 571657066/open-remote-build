@@ -21,6 +21,23 @@ func videoBitrate(estimate, ceiling int) int {
 	return max(hostio.MinVideoBitrate, min(ceiling, int(int64(estimate)*videoBandwidthPercent/100)))
 }
 
+// lockedTargetFrom gates a budget-constrained target behind anti-flap
+// hysteresis. Manual lock keeps resolution and frame rate steady (updateSender
+// returns before adaptSender), but the encoder bitrate must still track the
+// link budget or it outruns the pacer: queued frames age past
+// senderVideoDeadline, cutGOP fires and a PLI/IDR storm follows. budgetTarget
+// is the already-computed max(MinVideoBitrate, min(ceiling, videoBitrate(...),
+// senderPathVideoBudget())).
+func lockedTargetFrom(budgetTarget, baseline, rejection, ceiling int, queued int64) (target int, step bool) {
+	target = max(hostio.MinVideoBitrate, budgetTarget)
+	if rejection > 0 {
+		target = min(target, rejection)
+	}
+	falling := target < baseline && (target*100 < baseline*97 || queued*8000 > int64(target)*100)
+	rising := target > baseline && (target*100 > baseline*105 || target == ceiling)
+	return target, falling || rising
+}
+
 const (
 	rttMinWindowSeconds = 60
 	rttBaselineWarmup   = 2 * time.Second

@@ -189,18 +189,13 @@ func (s *hostSession) applyBitrate() {
 		rungCap := max(hostio.MinVideoBitrate, s.adaptation.demand(s.adaptation.index, s.videoCodec)*2)
 		target = min(target, rungCap)
 	}
-	// Manual quality lock: hold the bitrate at the user's ceiling and ignore
-	// latency-, loss- and congestion-driven downgrades. The user explicitly
-	// chose to keep the picture steady even when the network degrades.
+	// Manual quality lock: hold resolution and frame rate steady, but keep the
+	// encoder bitrate under the link budget (seen below). Pin it to the raw
+	// ceiling and the encoder outruns the pacer: frames age past the deadline,
+	// cutGOP fires and a PLI/IDR storm follows.
 	if s.qualityLocked {
-		lockedTarget := ceiling
-		// Respect a learned encoder rejection limit: without it a rejected
-		// ceiling is re-queued forever and keeps s.pending occupied, which
-		// starves the user's manual resolution/fps/bitrate changes.
-		if s.rateAfterRejection > 0 {
-			lockedTarget = min(lockedTarget, s.rateAfterRejection)
-		}
-		lockedChange := s.qualityReady && lockedTarget != s.rateBaseline && now.Sub(s.lastChange) >= 250*time.Millisecond
+		lockedTarget, step := lockedTargetFrom(target, s.rateBaseline, s.rateAfterRejection, ceiling, queued)
+		lockedChange := s.qualityReady && (step || !s.rateConfirmed) && now.Sub(s.lastChange) >= 250*time.Millisecond
 		s.applyTarget(now, lockedTarget, lockedChange)
 		return
 	}
@@ -950,15 +945,12 @@ func (s *hostSession) handleQualityRequest(incoming peerQuality) {
 		}
 	}
 	request.Target = qualityTarget(ceiling, encoded, initial, s.estimateReceived)
-	if s.qualityLocked && s.qualityReady {
-		// In manual lock mode the periodic controller targets ceiling too; use
-		// the same target here so confirmManualBitrate leaves
-		// rateBaseline == ceiling and does not trigger another rewrite.
-		request.Target = ceiling
-	} else if entry, ok := senderPacers.Load(s.activePeer.Load()); ok {
+	if entry, ok := senderPacers.Load(s.activePeer.Load()); ok {
 		// The new ceiling is a wire limit too. Apply the same reserve
 		// as the automatic controller on this very first request, so
 		// the next tick need not start another encoder transaction.
+		// This also applies in manual lock mode: the lock pins resolution
+		// and frame rate, not an encoder target above the link budget.
 		wireTarget := videoBitrate(ceiling, ceiling)
 		budget := entry.(*measuredPacer).senderPathVideoBudget()
 		request.Target = max(hostio.MinVideoBitrate, min(request.Target, wireTarget, budget))

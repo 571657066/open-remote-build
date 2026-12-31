@@ -1607,10 +1607,11 @@ class S {
   String get streamResolution => _t('分辨率', 'Resolution');
   String get qualityMode => _t('画质模式', 'Quality mode');
   String get autoQualityMode => _t('自动（随网络调整）', 'Auto (adapts to network)');
-  String get manualQualityLock => _t('手动锁定（忽略延迟）', 'Manual lock (ignore latency)');
+  String get manualQualityLock =>
+      _t('手动锁定（码率仍随链路调整）', 'Manual lock (bitrate still adapts)');
   String get qualityLockManualStillEditableHint => _t(
-    '锁定当前画质，不随网络自动降低；仍可手动改分辨率、码率、帧率',
-    'Keeps current quality instead of auto-lowering on lag; you can still change resolution, bitrate and frame rate manually',
+    '锁定分辨率与帧率，不随网络自动降低；码率仍受链路带宽约束，可手动改分辨率、帧率',
+    'Keeps resolution and frame rate instead of auto-lowering on lag; the bitrate still follows link capacity. Resolution and frame rate remain editable',
   );
   String get lowBandwidthPreset =>
       _t('省流模式（H.265 · 720p · 30帧 · <400KB/s）', 'Data saver (H.265 · 720p · 30 fps · <400 KB/s)');

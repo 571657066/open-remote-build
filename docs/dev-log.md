@@ -238,3 +238,19 @@
   - 结论：NAS 中转可用但被「编码仅 18fps + pacer 队列积压 + PLI 反复要关键帧」拖累；Tailscale 中转完全不可用
 - 补强：`network_overlay` 增「被控耗时」行（采集/编码/发送 ms，来自 frame-stats）；`session_data` link_health 与 summary 增 captureMs/encodeMs/sendMs/presentFps；`stream_health_test` 补断言
 - 交付（第 6 轮）：提交 faee609 推送，workflow run 52915072912 success；重打 `OpenRemote-Tailscale-Win64.zip`（48462543 B / 75 条目）并覆盖本地目录：app.so ab3cea28 / open-remote.exe 21b5d914 / openremote_native_plugin.dll a428dc3d / OpenRemoteDesktopHelper.exe 569775f5
+
+## [2026-12-31 15:55] 决策 #26（第 5 轮现场数据）— 手动锁定画质导致持续拥塞自噬
+- 分工（用户点名，固定）：思考=deepseek-v4-pro-planner；实施=hy3-implementer；标准模式
+- 现场数据（15:44~15:47，经 nas 中转 114.66.37.59，1080p，H.265 AMF，DXGI）：
+  - 截图 HUD：RTT 174ms、帧率 11fps、带宽 2.0Mbps、丢包 0.0%、被控采集 30 / 编码 27 / 发送 28 fps、目标/上限 3.00/3.00 Mbps、被控耗时 采集 5 · 编码 5 · 发送 63ms、发送队列 60435 B、重传/PLI/关键帧 0/24/2、帧延迟 ≈304ms（发送 67 + RTT 174 + 接收 63）
+  - 日志 link_health（sid s_001d1008）：estimateBps 2.37~3.0M 抖动；15:46:07 采30/编20/发15 queue 29KB sendMs 167；15:46:12 采30/编12/发6 queue 12KB sendMs 175 PLI 20；15:46:18 PLI 25 estimate 2.38M；15:47:03 采30/编19/发18 queue 52KB sendMs 122；PLI 11→29 持续增长，NACK 0
+- 根因（源码核实）：用户画质模式=「手动锁定（忽略延迟）」(qualityLocked=true)。`sender.go:105-111` 锁定时不 adaptSender（不降分辨率/帧率，符合用户诉求）；但 `media_quality.go:180-206` 的锁定分支 `lockedTarget = ceiling`（3Mbps）直接绕过 `target = videoBitrate(min(ceiling,lastEstimate),ceiling)` 与 `p.senderPathVideoBudget()`；pacer 线速却由 GCC estimate 决定（`measured_pacer.go:236-240` senderPathRateLocked=min(capacityLimit,gccRate)）→ 编码 3M > 线速 ~2.4M → 队列持续 30~60KB、sendMs 120~175ms、超过 senderVideoDeadline 180ms 的帧触发 expireVideo→cutGOP→PLI 反复要关键帧→大 IDR 再压队列，自噬循环
+- 用户固定约束：不接受降分辨率（对标向日葵 1080p）；链路为 NAS 中转（神卓 TCP 穿透）无公网 IPv4；服务端/FPK 2.1.7 不改；client 可重编 helper（被控端需同步更新）
+- 规划（deepseek-v4-pro-planner，`.scratch/round5-lock-congestion/{diagnosis,plan}.md`）：主方案 A「语义修正」——手动锁定只锁分辨率/帧率（`sender.go:109-111` 不调 adaptSender），编码码率目标改回链路预算约束并保留滞回；否决 B（阈值状态机更复杂）/C（自动模式 relay 下会砍到 1080p15）/D（deadline 调大反增延迟）
+- 实施（hy3-implementer）：
+  - `internal/agent/bitrate_update.go` 新增纯函数 `lockedTargetFrom(budgetTarget, baseline, rejection, ceiling, queued)`（下限 MinVideoBitrate、rejection 上限、降>3% 或队列>100ms 触发、涨>5% 或达 ceiling 触发）
+  - `internal/agent/media_quality.go:192` 锁定分支 `lockedTarget=ceiling` → `lockedTargetFrom(target, …)`（target 已含 `min(videoBitrate(estimate), senderPathVideoBudget(), rungCap)`）；`:952` 删手动改码率的 `request.Target=ceiling` 覆盖，改走同一预算约束
+  - `apps/openremote/lib/strings.dart` 画质模式文案：「手动锁定（忽略延迟）」→「手动锁定（码率仍随链路调整）」+ 提示语同步
+  - 新增 `internal/agent/bitrate_lock_test.go` `TestLockedTarget` 7 用例
+- QA：go test `TestLockedTarget` 7/7 PASS；`go vet ./internal/agent/` OK；整包 `go test ./internal/agent/` ok；flutter analyze No issues found；control_center/codec 相关测试 13 passed
+- 生效条件：改动在被控端（agent Go helper），两端都要更新新包才生效；协议不变，新主控+旧被控仍为旧 bug
