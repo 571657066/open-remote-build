@@ -231,3 +231,4 @@
 - 全量测试 +477 -9：与基线差异仅 release_updates_test 的 If-Range 用例并发偶发，单跑通过；本轮未触碰 Go/C++/服务端/FPK
 - 第 5 轮现场复测（13:43 / 13:46 两次会话，日志核实）：第 1 次 `route_change local=relay remote=relay turn=tcp` → 新选路确实默认走「经 nas 中转」；第 2 次 `route_change local=host remote=host proto=udp` → 用户改选 Tailscale（实为 DERP 香港 240ms）。两次窗口被直接关闭（helper_exit 无 session_summary 落盘）→ 采集/编码/发送 fps 没进日志
 - 补强：`session_data.dart` ViewerSummary 对 `stream-health` 每 5s 输出一条 `link_health` 事件（含 captureFps/encodeFps/sentFps/encoderTargetBps/estimateBps/ceilingBps/pacerQueueBytes/nackCount/pliCount/keyframeRequests），窗口被强关也能从日志拿到数据；`stream_health_test.dart` 加 1 用例
+- 交付（补强日志）：提交 4f3ca6a（link_health 每 5s 落盘）+ d0fc271（窗口标题栏关闭时先 AppLogger.closeSession() 刷出 session_summary 再关窗）；workflow run 52911836946 success；重打 `OpenRemote-Tailscale-Win64.zip`（48459571 B / 75 条目）并覆盖本地目录：app.so b243a8a6 / open-remote.exe a5bc6d01 / openremote_native_plugin.dll b05dbce1 / OpenRemoteDesktopHelper.exe 7392288b
