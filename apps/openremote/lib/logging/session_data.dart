@@ -240,6 +240,7 @@ class ViewerSummary {
   final _rtt = <int, int>{};
   final _media = <String, Object>{};
   int? _over50, _over100;
+  Duration? _lastHealth;
   bool ended = false;
   String? _why;
   Object? _route, _displays, _version;
@@ -370,7 +371,7 @@ class ViewerSummary {
           final h = e['streamHealth'] as Map;
           int? n(Object? v) =>
               v is num && v.isFinite && v >= 0 ? v.round() : null;
-          for (final name in const [
+          const keys = [
             'captureFps',
             'encodeFps',
             'sentFps',
@@ -381,8 +382,21 @@ class ViewerSummary {
             'nackCount',
             'pliCount',
             'keyframeRequests',
-          ]) {
-            if (n(h[name]) case final v?) _media[name] = v;
+          ];
+          final fields = <String, Object>{};
+          for (final name in keys) {
+            if (n(h[name]) case final v?) {
+              _media[name] = v;
+              fields[name] = v;
+            }
+          }
+          // Logged every 5 s so a window closed without a summary still
+          // leaves the pipeline rates in the session log.
+          if (fields.isNotEmpty &&
+              (_lastHealth == null ||
+                  now - _lastHealth! >= const Duration(seconds: 5))) {
+            _lastHealth = now;
+            emit('link_health', fields);
           }
         }
         final m = e['streamHealth'] is Map ? e['streamHealth'] as Map : e;

@@ -4,6 +4,7 @@
 // Third-party materials retain their own licenses. See THIRD_PARTY.md.
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:openremote_app/logging/session_data.dart';
 import 'package:openremote_app/pages/session/remote_models.dart';
 
 void main() {
@@ -80,5 +81,35 @@ void main() {
       expect(stats.copyWith(rtt: 120).health?.captureFps, 30);
       expect(stats.copyWith(health: second).health?.captureFps, 8);
     });
+  });
+
+  test('ViewerSummary logs link_health every 5 s and keeps it in the summary', () {
+    final events = <(String, Map<String, Object>)>[];
+    final summary = ViewerSummary(
+      (event, fields) => events.add((event, fields)),
+      Duration.zero,
+    );
+    Map<String, Object?> sample(int fps) => {
+      'kind': 'stream-health',
+      'streamHealth': {
+        'captureFps': fps,
+        'encodeFps': fps,
+        'sentFps': fps,
+        'encoderTargetBps': 3000000,
+      },
+    };
+    summary.observe(sample(30), const Duration(seconds: 1));
+    summary.observe(sample(8), const Duration(seconds: 3));
+    summary.observe(sample(7), const Duration(seconds: 6));
+
+    final health = events.where((e) => e.$1 == 'link_health').toList();
+    expect(health.length, 2);
+    expect(health.first.$2['captureFps'], 30);
+    expect(health.last.$2['sentFps'], 7);
+
+    summary.finish(const Duration(seconds: 7), 'local_close');
+    final done = events.firstWhere((e) => e.$1 == 'session_summary').$2;
+    expect(done['captureFps'], 7);
+    expect(done['encoderTargetBps'], 3000000);
   });
 }
