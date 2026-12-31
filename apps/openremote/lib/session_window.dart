@@ -1113,6 +1113,9 @@ class _SessionWindowAppState extends State<SessionWindowApp> {
       return;
     }
     if (await _closeGuard.request(_confirmClose)) {
+      // Closing the window by its title bar ends this process without running
+      // dispose(), so flush the session summary here first.
+      if (!_isTerminal) await AppLogger.closeSession();
       await OpenRemoteNative.closeWindow();
     }
   }
